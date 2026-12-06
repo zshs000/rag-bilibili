@@ -14,7 +14,10 @@
             <h2>导入请求</h2>
             <p class="card-caption">支持输入 BV 号，或包含 BV 的完整 Bilibili 视频 URL。</p>
           </div>
-          <StatusPill label="准备导入" tone="success" />
+          <StatusPill
+            :label="taskState.submitting ? '创建中' : taskState.batch ? taskMeta.label : '准备导入'"
+            :tone="taskState.batch ? taskMeta.tone : 'info'"
+          />
         </div>
 
         <el-alert
@@ -50,7 +53,7 @@
             1. 先填写视频 BV 号或视频链接。2. 再补充导入所需凭证。3. 导入完成后，去视频列表查看结果并开始问答。
           </p>
           <div class="toolbar top-gap">
-            <el-button type="primary" :loading="submitting" @click="handleSubmit">开始导入</el-button>
+            <el-button type="primary" :loading="taskState.submitting" :disabled="taskRunning" @click="handleSubmit">开始导入</el-button>
             <el-button @click="clearCredentials">清除凭证</el-button>
           </div>
         </div>
@@ -72,18 +75,25 @@
           <div class="surface-strong card-section">
             <strong>填写建议</strong>
             <p class="card-caption top-gap">
-              为了保护账号信息，凭证仅用于当前导入请求，不会自动保存到浏览器存储中。
+              创建任务后会在后台继续导入，离开页面后可在批量导入历史中查看。凭证不会保存到浏览器存储中。
             </p>
           </div>
-          <div v-if="result" class="surface-strong card-section">
-            <strong>导入结果</strong>
+          <div v-if="taskState.batch" class="surface-strong card-section">
+            <strong>导入任务 #{{ taskState.batch.id }}</strong>
             <div class="top-gap flow-meta">
-              <StatusPill :label="result.status || 'SUCCESS'" tone="success" />
-              <span class="badge-inline code-text">{{ result.bvid }}</span>
+              <StatusPill :label="taskMeta.label" :tone="taskMeta.tone" />
+              <span class="badge-inline code-text">{{ taskItem?.bvid || taskItem?.originalInput }}</span>
             </div>
-            <p class="card-caption top-gap">{{ result.title }}</p>
-            <p class="card-caption">内容片段 {{ result.chunkCount }} / 时间: {{ formatDateTime(result.importTime) }}</p>
+            <p v-if="taskItem?.failReason" class="card-caption top-gap">{{ taskItem.failReason }}</p>
+            <p class="card-caption top-gap">创建时间：{{ formatDateTime(taskState.batch.createTime) }}</p>
             <div class="toolbar top-gap">
+              <el-button v-if="taskRunning && taskState.polling" @click="stopPolling">停止刷新进度</el-button>
+              <el-button
+                v-if="taskRunning"
+                :loading="taskState.refreshing"
+                @click="refreshTask"
+              >{{ taskState.polling ? "刷新进度" : "继续刷新进度" }}</el-button>
+              <el-button @click="showTaskHistory">查看任务历史</el-button>
               <RouterLink to="/videos">
                 <el-button type="primary" plain>查看视频列表</el-button>
               </RouterLink>
@@ -94,7 +104,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane label="批量导入" name="batch">
-        <BatchImportPanel />
+        <BatchImportPanel ref="batchPanel" />
       </el-tab-pane>
       <el-tab-pane label="从 B站选择" name="source">
         <BilibiliSourceBrowser />
@@ -105,24 +115,47 @@
 
 <script setup>
 import { ElMessage } from "element-plus";
-import { reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref } from "vue";
 import { RouterLink } from "vue-router";
 
 import AppShell from "../components/AppShell.vue";
 import BatchImportPanel from "../components/BatchImportPanel.vue";
 import BilibiliSourceBrowser from "../components/BilibiliSourceBrowser.vue";
 import StatusPill from "../components/StatusPill.vue";
-import { videosApi } from "../api/videos";
+import { videoImportBatchesApi } from "../api/video-import-batches";
 import { formatDateTime } from "../utils/format";
 import { notifyError } from "../utils/error";
+import { createSingleVideoImportTask } from "../utils/single-video-import-task";
 
 const STORAGE_KEY = "rag-bilibili-credentials";
 const mode = ref("single");
+const batchPanel = ref(null);
 
 const inlineError = ref("");
-const submitting = ref(false);
-const requestState = ref("等待提交。");
-const result = ref(null);
+const taskState = ref({ batch: null, submitting: false, polling: false, refreshing: false });
+const taskRunning = computed(() => taskState.value.batch?.status === "RUNNING");
+const taskItem = computed(() => taskState.value.batch?.items?.[0] || null);
+const taskMeta = computed(() => ({
+  QUEUED: { label: "排队中", tone: "info" },
+  RUNNING: { label: "导入中", tone: "warning" },
+  SUCCEEDED: { label: "导入成功", tone: "success" },
+  SKIPPED: { label: "已跳过", tone: "info" },
+  FAILED: { label: "导入失败", tone: "danger" },
+}[taskItem.value?.status] || { label: "等待进度", tone: "info" }));
+const requestState = computed(() => {
+  if (taskState.value.submitting) return "正在创建导入任务。";
+  if (!taskState.value.batch) return inlineError.value ? "任务尚未创建，请检查输入或稍后重试。" : "等待提交。";
+  if (taskState.value.refreshing) return "正在更新任务进度。";
+  if (taskRunning.value && inlineError.value) return "进度获取失败，后台任务继续执行，可重新刷新进度。";
+  if (taskRunning.value && !taskState.value.polling) return "已停止刷新进度，后台任务继续执行。";
+  return {
+    QUEUED: "任务已创建，等待后台处理。",
+    RUNNING: "正在导入视频，进度会自动更新。",
+    SUCCEEDED: "导入完成，可以去视频列表开始问答。",
+    SKIPPED: "视频已导入或已有导入任务，本次已跳过。",
+    FAILED: "导入失败，可查看失败原因或在批量导入历史中重试。",
+  }[taskItem.value?.status] || "正在获取任务进度。";
+});
 const form = reactive({
   bvidOrUrl: "",
   sessdata: "",
@@ -131,6 +164,29 @@ const form = reactive({
 });
 
 sessionStorage.removeItem(STORAGE_KEY);
+const importTask = createSingleVideoImportTask({
+  api: videoImportBatchesApi,
+  onChange(state) { taskState.value = state; },
+  onError(error) { inlineError.value = notifyError(error).message; },
+});
+onBeforeUnmount(() => importTask.dispose());
+
+function stopPolling() {
+  importTask.stop();
+}
+
+async function showTaskHistory() {
+  const batchId = taskState.value.batch?.id;
+  if (!batchId) return;
+  mode.value = "batch";
+  await nextTick();
+  await batchPanel.value?.openBatch(batchId);
+}
+
+async function refreshTask() {
+  inlineError.value = "";
+  await importTask.refresh();
+}
 
 function clearCredentials() {
   form.sessdata = "";
@@ -141,26 +197,15 @@ function clearCredentials() {
 }
 
 async function handleSubmit() {
+  if (taskState.value.submitting || taskRunning.value) return;
   inlineError.value = "";
-  result.value = null;
 
   if (!form.bvidOrUrl || !form.sessdata || !form.biliJct || !form.buvid3) {
     inlineError.value = "请完整填写 BV/URL 与 3 个凭证字段。";
     return;
   }
 
-  submitting.value = true;
-  requestState.value = "正在整理视频内容，请稍候。";
-
-  try {
-    result.value = await videosApi.importVideo(form);
-    requestState.value = "导入完成，返回结果已写入当前页面。";
-    ElMessage.success("导入成功");
-  } catch (error) {
-    inlineError.value = notifyError(error).message;
-    requestState.value = "导入失败，请检查填写内容后重试。";
-  } finally {
-    submitting.value = false;
-  }
+  const batch = await importTask.submit(form);
+  if (batch) ElMessage.success("导入任务已创建");
 }
 </script>

@@ -67,7 +67,7 @@
             :loading="retrying"
             @click="retryFailed"
           >仅重试失败项</el-button>
-          <el-button @click="refreshSelected">刷新</el-button>
+          <el-button @click="refreshSelected()">刷新</el-button>
         </div>
 
         <div class="item-list top-gap">
@@ -127,6 +127,7 @@ const history = ref([]);
 const selectedBatch = ref(null);
 let pollTimer = null;
 let pollGeneration = 0;
+let disposed = false;
 
 const inputs = computed(() => form.inputText.split(/\r?\n/).map((value) => value.trim()).filter(Boolean));
 const inputCount = computed(() => inputs.value.length);
@@ -136,7 +137,16 @@ const progressPercentage = computed(() => {
 });
 
 onMounted(loadHistory);
-onBeforeUnmount(stopPolling);
+onBeforeUnmount(() => {
+  disposed = true;
+  stopPolling();
+});
+defineExpose({ openBatch });
+
+async function openBatch(id) {
+  await loadHistory();
+  await selectBatch(id);
+}
 
 async function createBatch() {
   inlineError.value = "";
@@ -178,6 +188,7 @@ async function loadHistory() {
 }
 
 async function selectBatch(id) {
+  if (disposed) return;
   stopPolling();
   const generation = pollGeneration;
   try {
@@ -224,6 +235,7 @@ async function retryFailed() {
 }
 
 function startPolling() {
+  if (disposed) return;
   stopPolling();
   if (selectedBatch.value?.status !== "RUNNING") return;
   const batchId = selectedBatch.value.id;
