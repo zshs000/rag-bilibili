@@ -7,7 +7,7 @@
     <template #header-actions>
       <div class="toolbar">
         <el-button type="primary" @click="openCreateDialog()">新建会话</el-button>
-        <el-button @click="loadData" :loading="loading">刷新</el-button>
+        <el-button @click="loadData()" :loading="loading">刷新</el-button>
       </div>
     </template>
 
@@ -22,15 +22,15 @@
         <div class="stack">
           <div class="surface-strong stat-card">
             <strong>{{ sessions.length }}</strong>
-            <p>全部会话数量</p>
+            <p>当前搜索下已加载的会话</p>
           </div>
           <div class="surface-strong stat-card">
             <strong>{{ singleCount }}</strong>
-            <p>单视频对话</p>
+            <p>已加载的单视频对话</p>
           </div>
           <div class="surface-strong stat-card">
             <strong>{{ allVideosCount }}</strong>
-            <p>全部视频对话</p>
+            <p>已加载的全视频对话</p>
           </div>
         </div>
       </section>
@@ -42,13 +42,13 @@
             <h2>会话列表</h2>
             <p class="card-caption">如果你想聚焦某一个视频，就创建单视频会话；如果想跨视频比较或总结，就创建全视频会话。</p>
           </div>
-          <el-input v-model.trim="keyword" placeholder="搜索会话标题" clearable style="width: 240px" />
+          <el-input v-model.trim="keyword" placeholder="搜索会话标题" maxlength="100" clearable style="width: 240px" />
         </div>
 
         <el-alert v-if="inlineError" class="alert-inline" type="error" :title="inlineError" show-icon />
 
-        <div v-if="filteredSessions.length" class="session-list">
-          <article v-for="session in filteredSessions" :key="session.id" class="surface-strong list-card">
+        <div v-if="sessions.length" class="session-list">
+          <article v-for="session in sessions" :key="session.id" class="surface-strong list-card">
             <div class="list-card-top">
               <div>
                 <h3>{{ session.videoTitle || "全部视频知识库" }}</h3>
@@ -89,12 +89,14 @@
         >
           <el-button type="primary" @click="openCreateDialog()">立即创建</el-button>
         </EmptyState>
+        <div v-if="hasMore" class="toolbar top-gap">
+          <el-button :loading="loading" @click="loadData(true)">加载更多会话</el-button>
+        </div>
       </section>
     </div>
 
     <SessionDialog
       v-model="dialogVisible"
-      :videos="availableVideos"
       :loading="creating"
       :preset-video-id="presetVideoId"
       @submit="handleCreateSession"
@@ -104,7 +106,7 @@
 
 <script setup>
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import AppShell from "../components/AppShell.vue";
@@ -112,14 +114,12 @@ import EmptyState from "../components/EmptyState.vue";
 import SessionDialog from "../components/SessionDialog.vue";
 import StatusPill from "../components/StatusPill.vue";
 import { sessionsApi } from "../api/sessions";
-import { videosApi } from "../api/videos";
 import { notifyError } from "../utils/error";
 import { formatDateTime } from "../utils/format";
 
 const router = useRouter();
 
 const sessions = ref([]);
-const availableVideos = ref([]);
 const loading = ref(false);
 const creating = ref(false);
 const inlineError = ref("");
@@ -127,12 +127,24 @@ const dialogVisible = ref(false);
 const presetVideoId = ref(null);
 const keyword = ref("");
 
-const filteredSessions = computed(() => {
-  const query = keyword.value.toLowerCase();
-  if (!query) {
-    return sessions.value;
-  }
-  return sessions.value.filter((item) => (item.videoTitle || "全部视频知识库").toLowerCase().includes(query));
+const hasMore = ref(false);
+const nextCursor = ref(null);
+let requestVersion = 0;
+let searchTimer;
+
+watch(keyword, () => {
+  requestVersion += 1;
+  sessions.value = [];
+  nextCursor.value = null;
+  hasMore.value = false;
+  loading.value = true;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadData(), 300);
+});
+
+onBeforeUnmount(() => {
+  requestVersion += 1;
+  clearTimeout(searchTimer);
 });
 
 const singleCount = computed(() => sessions.value.filter((item) => item.sessionType === "SINGLE_VIDEO").length);
@@ -140,18 +152,29 @@ const allVideosCount = computed(() => sessions.value.filter((item) => item.sessi
 
 loadData();
 
-async function loadData() {
+async function loadData(append = false) {
+  if (append && (loading.value || !hasMore.value)) return;
+  clearTimeout(searchTimer);
+  const version = ++requestVersion;
   loading.value = true;
   inlineError.value = "";
-
   try {
-    const [sessionList, videoList] = await Promise.all([sessionsApi.list(), videosApi.list()]);
-    sessions.value = sessionList;
-    availableVideos.value = videoList.filter((item) => item.status === "SUCCESS");
+    const page = await sessionsApi.page({
+      limit: 30,
+      q: keyword.value || undefined,
+      beforeId: append ? nextCursor.value : undefined,
+    });
+    if (version !== requestVersion) return;
+    const loadedIds = new Set(append ? sessions.value.map((session) => session.id) : []);
+    sessions.value = append
+      ? [...sessions.value, ...page.items.filter((session) => !loadedIds.has(session.id))]
+      : page.items;
+    hasMore.value = page.hasMore;
+    nextCursor.value = page.nextCursor;
   } catch (error) {
-    inlineError.value = notifyError(error).message;
+    if (version === requestVersion) inlineError.value = notifyError(error).message;
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 }
 

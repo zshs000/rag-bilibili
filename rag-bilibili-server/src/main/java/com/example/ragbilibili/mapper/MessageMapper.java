@@ -16,6 +16,10 @@ public interface MessageMapper {
      */
     List<Message> selectBySessionId(@Param("sessionId") Long sessionId);
 
+    List<Message> selectRecentBeforeId(@Param("sessionId") Long sessionId,
+                                       @Param("beforeId") Long beforeId,
+                                       @Param("limit") int limit);
+
     /**
      * 插入消息
      */

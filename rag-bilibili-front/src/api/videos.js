@@ -15,6 +15,11 @@ export const videosApi = {
     }
     return http.get("/videos");
   },
+  page(params = {}) {
+    return isDeveloperModeEnabled()
+      ? devServer.pageVideos(params)
+      : http.get("/videos/page", { params });
+  },
   detail(id) {
     if (isDeveloperModeEnabled()) {
       return devServer.getVideo(id);

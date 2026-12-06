@@ -15,6 +15,11 @@ export const sessionsApi = {
     }
     return http.get("/sessions");
   },
+  page(params = {}) {
+    return isDeveloperModeEnabled()
+      ? devServer.pageSessions(params)
+      : http.get("/sessions/page", { params });
+  },
   detail(id) {
     if (isDeveloperModeEnabled()) {
       return devServer.getSession(id);

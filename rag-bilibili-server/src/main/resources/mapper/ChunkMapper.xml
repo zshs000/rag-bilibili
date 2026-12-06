@@ -52,6 +52,16 @@
         </foreach>
     </insert>
 
+    <select id="countByVideoIds" resultType="com.example.ragbilibili.entity.VideoChunkCount">
+        SELECT video_id, COUNT(*) AS chunk_count
+        FROM chunk
+        WHERE video_id IN
+        <foreach collection="videoIds" item="videoId" open="(" separator="," close=")">
+            #{videoId}
+        </foreach>
+        GROUP BY video_id
+    </select>
+
     <delete id="deleteByVideoId">
         DELETE FROM chunk WHERE video_id = #{videoId}
     </delete>

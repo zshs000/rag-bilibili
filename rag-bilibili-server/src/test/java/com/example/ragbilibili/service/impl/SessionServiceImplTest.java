@@ -22,6 +22,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,6 +46,28 @@ class SessionServiceImplTest {
 
     @InjectMocks
     private SessionServiceImpl sessionService;
+
+    @Test
+    void pageUsesUserScopedJoinedQueryAndStableIdCursor() {
+        SessionWithVideoTitle first = new SessionWithVideoTitle();
+        first.setId(19L);
+        first.setSessionType("ALL_VIDEOS");
+        first.setCreateTime(LocalDateTime.of(2026, 12, 6, 10, 0));
+        SessionWithVideoTitle second = new SessionWithVideoTitle();
+        second.setId(18L);
+        second.setSessionType("SINGLE_VIDEO");
+        second.setVideoTitle("测试视频");
+        second.setCreateTime(first.getCreateTime());
+        when(sessionMapper.selectPageWithVideoTitleByUserId(7L, 20L, 2, "视频"))
+                .thenReturn(List.of(first, second));
+
+        var page = sessionService.pageSessions(7L, 20L, 1, " 视频 ");
+
+        assertEquals(List.of(19L), page.items().stream().map(SessionResponse::getId).toList());
+        assertEquals(19L, page.nextCursor());
+        assertTrue(page.hasMore());
+        verifyNoInteractions(videoMapper);
+    }
 
     @Test
     void listSessionsShouldUseJoinedVideoTitleWithoutExtraVideoLookup() {

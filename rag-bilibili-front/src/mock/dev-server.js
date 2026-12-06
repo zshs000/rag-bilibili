@@ -1,4 +1,4 @@
-import { ERROR_CODES } from "../constants/error-codes";
+import { ERROR_CODES } from "../constants/error-codes.js";
 
 const DB_KEY = "rag-bilibili-dev-db";
 
@@ -227,6 +227,30 @@ function batchItemId(batchId, index) {
   return batchId * 1000 + index + 1;
 }
 
+function cursorPage(items, { limit = 30, beforeId } = {}, ascending = false) {
+  const pageLimit = Number(limit);
+  const cursor = beforeId == null ? null : Number(beforeId);
+  if (!Number.isInteger(pageLimit) || pageLimit < 1 || pageLimit > 100 ||
+      (cursor != null && (!Number.isSafeInteger(cursor) || cursor <= 0))) {
+    throw createError(ERROR_CODES.PARAM_ERROR, "分页参数错误。");
+  }
+  const candidates = items
+    .filter((item) => cursor == null || item.id < cursor)
+    .sort((left, right) => right.id - left.id);
+  const pageItems = candidates.slice(0, pageLimit);
+  const hasMore = candidates.length > pageLimit;
+  const nextCursor = hasMore ? pageItems[pageItems.length - 1].id : null;
+  return { items: ascending ? pageItems.reverse() : pageItems, nextCursor, hasMore };
+}
+
+function pageQuery(params = {}) {
+  const query = String(params.q || "").trim();
+  if (query.length > 100) {
+    throw createError(ERROR_CODES.PARAM_ERROR, "关键词最多 100 字符。");
+  }
+  return query.toLowerCase();
+}
+
 function buildAssistantReply(session, prompt) {
   const baseReply =
     session.sessionType === "SINGLE_VIDEO"
@@ -374,6 +398,20 @@ export const devServer = {
     return [...db.videos];
   },
 
+  async pageVideos(params = {}) {
+    await delay();
+    const query = pageQuery(params);
+    if (params.status && !["IMPORTING", "SUCCESS", "FAILED"].includes(params.status)) {
+      throw createError(ERROR_CODES.PARAM_ERROR, "视频状态错误。");
+    }
+    const db = readDatabase();
+    const videos = db.videos.filter((video) =>
+      (!params.status || video.status === params.status) &&
+      (!query || `${video.title || ""}\n${video.bvid || ""}`.toLowerCase().includes(query))
+    );
+    return cursorPage(videos, params);
+  },
+
   async getVideo(id) {
     await delay();
     const db = readDatabase();
@@ -407,6 +445,16 @@ export const devServer = {
     await delay();
     const db = readDatabase();
     return [...db.sessions];
+  },
+
+  async pageSessions(params = {}) {
+    await delay();
+    const query = pageQuery(params);
+    const db = readDatabase();
+    const sessions = db.sessions.filter((session) =>
+      !query || (session.videoTitle || "全部视频知识库").toLowerCase().includes(query)
+    );
+    return cursorPage(sessions, params);
   },
 
   async createSession(payload) {
@@ -478,6 +526,15 @@ export const devServer = {
       throw createError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在或已被删除。");
     }
     return [...(db.messages[sessionId] || [])];
+  },
+
+  async pageMessages(sessionId, params = {}) {
+    await delay();
+    const db = readDatabase();
+    if (!db.sessions.some((session) => session.id === Number(sessionId))) {
+      throw createError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在或已被删除。");
+    }
+    return cursorPage(db.messages[sessionId] || [], params, true);
   },
 
   async streamMessage(sessionId, payload, handlers = {}, signal) {

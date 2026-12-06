@@ -52,6 +52,20 @@
         WHERE video_id = #{videoId}
     </select>
 
+    <select id="selectPageWithVideoTitleByUserId" resultMap="SessionWithVideoTitleResultMap">
+        SELECT s.id, s.user_id, s.session_type, s.video_id, s.create_time,
+               v.title AS video_title
+        FROM session s
+        LEFT JOIN video v ON s.video_id = v.id
+        WHERE s.user_id = #{userId}
+        <if test="beforeId != null">AND s.id &lt; #{beforeId}</if>
+        <if test="query != null">
+            AND LOCATE(#{query}, COALESCE(v.title, '全部视频知识库')) &gt; 0
+        </if>
+        ORDER BY s.id DESC
+        LIMIT #{limit}
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO session (user_id, session_type, video_id, create_time)
         VALUES (#{userId}, #{sessionType}, #{videoId}, #{createTime})

@@ -27,6 +27,11 @@ public interface SessionMapper {
      */
     List<SessionWithVideoTitle> selectWithVideoTitleByUserId(@Param("userId") Long userId);
 
+    List<SessionWithVideoTitle> selectPageWithVideoTitleByUserId(@Param("userId") Long userId,
+                                                               @Param("beforeId") Long beforeId,
+                                                               @Param("limit") int limit,
+                                                               @Param("query") String query);
+
     /**
      * 根据视频 ID 查询会话 ID 列表
      */

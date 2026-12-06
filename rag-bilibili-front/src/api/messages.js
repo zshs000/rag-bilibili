@@ -13,6 +13,11 @@ export const messagesApi = {
     }
     return http.get(`/sessions/${sessionId}/messages`);
   },
+  page(sessionId, params = {}) {
+    return isDeveloperModeEnabled()
+      ? devServer.pageMessages(sessionId, params)
+      : http.get(`/sessions/${sessionId}/messages/page`, { params });
+  },
   async stream(sessionId, payload, handlers, signal) {
     if (isDeveloperModeEnabled()) {
       return devServer.streamMessage(sessionId, payload, handlers, signal);

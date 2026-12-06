@@ -39,6 +39,10 @@
           role="alert"
         />
 
+        <div v-if="hasMoreHistory" class="toolbar history-toolbar">
+          <el-button :loading="loadingHistory" :disabled="loading || streaming" @click="loadEarlierMessages">加载更早消息</el-button>
+        </div>
+
         <div v-if="messages.length" class="message-list">
           <article v-for="message in messages" :key="message.localKey" class="surface-strong message-item">
             <div class="list-card-top">
@@ -91,7 +95,7 @@
               />
             </el-form-item>
             <div class="toolbar">
-              <el-button type="primary" :loading="streaming" @click="sendMessage">开始提问</el-button>
+              <el-button type="primary" :loading="streaming" :disabled="loading || loadingHistory" @click="sendMessage">开始提问</el-button>
             </div>
           </el-form>
         </div>
@@ -154,14 +158,21 @@ const sessionId = Number(route.params.sessionId);
 const session = ref(null);
 const messages = ref([]);
 const loading = ref(false);
+const loadingHistory = ref(false);
+const historyCursor = ref(null);
+const hasMoreHistory = ref(false);
 const streaming = ref(false);
 const inlineError = ref("");
 const draft = ref("");
 let activeStream = null;
+let historyRequestVersion = 0;
+let disposed = false;
 
 loadSession();
 
 onBeforeUnmount(() => {
+  disposed = true;
+  historyRequestVersion += 1;
   abortStream();
 });
 
@@ -189,26 +200,55 @@ function patchMessage(localKey, updater) {
 }
 
 async function loadSession() {
-  if (streaming.value || loading.value) return;
+  if (disposed || streaming.value || loading.value) return;
   if (!Number.isInteger(sessionId) || sessionId <= 0) {
     inlineError.value = "当前会话地址无效，已返回会话列表。";
     await router.replace({ name: "sessions" });
     return;
   }
 
+  const version = ++historyRequestVersion;
   loading.value = true;
+  loadingHistory.value = false;
   inlineError.value = "";
   try {
-    const [sessionDetail, messageList] = await Promise.all([
+    const [sessionDetail, messagePage] = await Promise.all([
       sessionsApi.detail(sessionId),
-      messagesApi.list(sessionId),
+      messagesApi.page(sessionId, { limit: 30 }),
     ]);
+    if (disposed || version !== historyRequestVersion) return;
     session.value = sessionDetail;
-    messages.value = messageList.map((item) => withLocalKey(item));
+    messages.value = messagePage.items.map((item) => withLocalKey(item));
+    historyCursor.value = messagePage.nextCursor;
+    hasMoreHistory.value = messagePage.hasMore;
   } catch (error) {
+    if (disposed || version !== historyRequestVersion) return;
     inlineError.value = notifyError(error).message;
   } finally {
-    loading.value = false;
+    if (!disposed && version === historyRequestVersion) loading.value = false;
+  }
+}
+
+async function loadEarlierMessages() {
+  if (disposed || streaming.value || loading.value || loadingHistory.value || !hasMoreHistory.value || !historyCursor.value) return;
+  const version = ++historyRequestVersion;
+  loadingHistory.value = true;
+  inlineError.value = "";
+  try {
+    const page = await messagesApi.page(sessionId, { limit: 30, beforeId: historyCursor.value });
+    if (disposed || version !== historyRequestVersion) return;
+    const merged = new Map();
+    [...page.items.map((item) => withLocalKey(item)), ...messages.value].forEach((message) => {
+      merged.set(message.id == null ? message.localKey : String(message.id), message);
+    });
+    messages.value = [...merged.values()];
+    historyCursor.value = page.nextCursor;
+    hasMoreHistory.value = page.hasMore;
+  } catch (error) {
+    if (disposed || version !== historyRequestVersion) return;
+    inlineError.value = notifyError(error).message;
+  } finally {
+    if (!disposed && version === historyRequestVersion) loadingHistory.value = false;
   }
 }
 
@@ -251,7 +291,7 @@ function scheduleAssistantContent(stream, delta) {
 }
 
 async function sendMessage() {
-  if (activeStream || loading.value) return;
+  if (disposed || activeStream || loading.value || loadingHistory.value) return;
   inlineError.value = "";
 
   const currentDraft = draft.value.trim();
@@ -284,7 +324,7 @@ async function sendMessage() {
     timer: null,
   };
   activeStream = stream;
-  const isCurrentStream = () => activeStream === stream && !stream.controller.signal.aborted;
+  const isCurrentStream = () => !disposed && activeStream === stream && !stream.controller.signal.aborted;
   let hasStarted = false;
   let hasCompleted = false;
 
@@ -334,13 +374,10 @@ async function sendMessage() {
       throw new Error("回答生成中断，未收到结束事件，请稍后刷新会话。");
     }
     if (!isCurrentStream()) return;
-    const latestMessages = await messagesApi.list(sessionId);
-    if (!isCurrentStream()) return;
-    messages.value = latestMessages.map((item) => withLocalKey(item));
     ElMessage.success("回答生成完成");
   } catch (error) {
     flushPendingAssistantContent(stream);
-    if (activeStream !== stream) return;
+    if (disposed || activeStream !== stream) return;
     if (stream.controller.signal.aborted || error?.name === "AbortError") {
       if (!hasStarted) {
         messages.value = messages.value.filter(
@@ -381,6 +418,10 @@ async function sendMessage() {
 </script>
 
 <style scoped>
+.history-toolbar {
+  margin-bottom: 16px;
+}
+
 .message-content {
   white-space: pre-wrap;
   word-break: break-word;

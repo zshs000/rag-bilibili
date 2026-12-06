@@ -26,6 +26,12 @@ public interface VideoMapper {
      */
     List<Video> selectByUserId(@Param("userId") Long userId);
 
+    List<Video> selectPageByUserId(@Param("userId") Long userId,
+                                  @Param("beforeId") Long beforeId,
+                                  @Param("limit") int limit,
+                                  @Param("query") String query,
+                                  @Param("status") String status);
+
     /**
      * 插入视频
      */

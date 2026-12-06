@@ -1,6 +1,7 @@
 package com.example.ragbilibili.mapper;
 
 import com.example.ragbilibili.entity.Chunk;
+import com.example.ragbilibili.entity.VideoChunkCount;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -25,6 +26,8 @@ public interface ChunkMapper {
      * 统计视频分片数量
      */
     int countByVideoId(@Param("videoId") Long videoId);
+
+    List<VideoChunkCount> countByVideoIds(@Param("videoIds") List<Long> videoIds);
 
     /**
      * 批量插入分片

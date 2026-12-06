@@ -6,8 +6,8 @@
   >
     <template #header-actions>
       <div class="toolbar">
-        <el-input v-model.trim="keyword" placeholder="搜索标题或 BV 号" clearable style="width: 240px" />
-        <el-button @click="loadVideos" :loading="loading">刷新列表</el-button>
+        <el-input v-model.trim="keyword" placeholder="搜索标题或 BV 号" maxlength="100" clearable style="width: 240px" />
+        <el-button @click="loadVideos()" :loading="loading">刷新列表</el-button>
       </div>
     </template>
 
@@ -17,17 +17,17 @@
           <div class="surface-strong stat-card">
             <div class="eyebrow">Total</div>
             <strong>{{ videos.length }}</strong>
-            <p>当前用户已导入的视频总数。</p>
+            <p>当前搜索下已加载的视频数。</p>
           </div>
           <div class="surface-strong stat-card">
             <div class="eyebrow">Ready</div>
             <strong>{{ readyCount }}</strong>
-            <p>状态为 SUCCESS，可直接创建会话和问答。</p>
+            <p>已加载视频中可直接问答的数量。</p>
           </div>
           <div class="surface-strong stat-card">
             <div class="eyebrow">Failed</div>
             <strong>{{ failedCount }}</strong>
-            <p>状态为 FAILED，建议查看失败原因后删除重试。</p>
+            <p>已加载视频中导入失败的数量。</p>
           </div>
         </div>
       </section>
@@ -48,8 +48,8 @@
 
         <el-alert v-if="inlineError" class="alert-inline" type="error" :title="inlineError" show-icon />
 
-        <div v-if="filteredVideos.length" class="video-list">
-          <article v-for="video in filteredVideos" :key="video.id" class="surface-strong list-card">
+        <div v-if="videos.length" class="video-list">
+          <article v-for="video in videos" :key="video.id" class="surface-strong list-card">
             <div class="list-card-top">
               <div>
                 <h3>{{ video.title }}</h3>
@@ -87,12 +87,15 @@
           v-else
           badge="VIDEOS"
           title="还没有匹配的视频"
-          :description="videos.length ? '当前搜索条件下没有结果。' : '先去导入一个 B 站视频，再回到这里管理知识库。'"
+          :description="keyword ? '当前搜索条件下没有结果。' : '先去导入一个 B 站视频，再回到这里管理知识库。'"
         >
           <RouterLink to="/import">
             <el-button type="primary">去导入视频</el-button>
           </RouterLink>
         </EmptyState>
+        <div v-if="hasMore" class="toolbar top-gap">
+          <el-button :loading="loading" @click="loadVideos(true)">加载更多视频</el-button>
+        </div>
       </section>
     </div>
 
@@ -121,7 +124,7 @@
 
 <script setup>
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
 import AppShell from "../components/AppShell.vue";
@@ -143,16 +146,24 @@ const detailVisible = ref(false);
 const detailLoading = ref(false);
 const selectedVideo = ref(null);
 
-const filteredVideos = computed(() => {
-  const query = keyword.value.toLowerCase();
-  if (!query) {
-    return videos.value;
-  }
-  return videos.value.filter(
-    (video) =>
-      video.title?.toLowerCase().includes(query) ||
-      video.bvid?.toLowerCase().includes(query)
-  );
+const hasMore = ref(false);
+const nextCursor = ref(null);
+let requestVersion = 0;
+let searchTimer;
+
+watch(keyword, () => {
+  requestVersion += 1;
+  videos.value = [];
+  nextCursor.value = null;
+  hasMore.value = false;
+  loading.value = true;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadVideos(), 300);
+});
+
+onBeforeUnmount(() => {
+  requestVersion += 1;
+  clearTimeout(searchTimer);
 });
 
 const readyCount = computed(() => videos.value.filter((item) => item.status === "SUCCESS").length);
@@ -164,15 +175,29 @@ function statusMeta(status) {
   return VIDEO_STATUS_META[status] || { label: status || "--", tone: "warning" };
 }
 
-async function loadVideos() {
+async function loadVideos(append = false) {
+  if (append && (loading.value || !hasMore.value)) return;
+  clearTimeout(searchTimer);
+  const version = ++requestVersion;
   loading.value = true;
   inlineError.value = "";
   try {
-    videos.value = await videosApi.list();
+    const page = await videosApi.page({
+      limit: 30,
+      q: keyword.value || undefined,
+      beforeId: append ? nextCursor.value : undefined,
+    });
+    if (version !== requestVersion) return;
+    const loadedIds = new Set(append ? videos.value.map((video) => video.id) : []);
+    videos.value = append
+      ? [...videos.value, ...page.items.filter((video) => !loadedIds.has(video.id))]
+      : page.items;
+    hasMore.value = page.hasMore;
+    nextCursor.value = page.nextCursor;
   } catch (error) {
-    inlineError.value = notifyError(error).message;
+    if (version === requestVersion) inlineError.value = notifyError(error).message;
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 }
 

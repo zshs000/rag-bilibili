@@ -19,6 +19,7 @@ import com.example.ragbilibili.mapper.VideoMapper;
 import com.example.ragbilibili.probe.PlaywrightSubtitleProbeService;
 import com.example.ragbilibili.probe.SubtitleProbeResult;
 import com.example.ragbilibili.service.VideoService;
+import com.example.ragbilibili.service.VideoQueryService;
 import com.example.ragbilibili.service.RagDependencyProvider;
 import com.example.ragbilibili.transformer.SubtitleCleaningTransformer;
 import com.example.ragbilibili.transformer.SubtitleCueChunker;
@@ -34,7 +35,6 @@ import org.springframework.stereotype.Service;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class VideoServiceImpl implements VideoService {
@@ -46,6 +46,9 @@ public class VideoServiceImpl implements VideoService {
 
     @Autowired
     private VideoMapper videoMapper;
+
+    @Autowired
+    private VideoQueryService videoQueryService;
 
     @Autowired
     private SubtitleCleaningTransformer subtitleCleaningTransformer;
@@ -102,10 +105,7 @@ public class VideoServiceImpl implements VideoService {
 
     @Override
     public List<VideoResponse> listVideos(Long userId) {
-        List<Video> videos = videoMapper.selectByUserId(userId);
-        return videos.stream()
-                .map(this::convertToResponse)
-                .collect(Collectors.toList());
+        return videoQueryService.listVideos(userId);
     }
 
     @Override

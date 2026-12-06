@@ -125,6 +125,16 @@ GET /api/videos
 
 需要登录。响应 data：`VideoResponse[]`
 
+### 分页获取视频
+
+```http
+GET /api/videos/page?limit=30&beforeId=100&q=关键词&status=SUCCESS
+```
+
+需要登录。`limit` 默认 30，范围 1～100；`beforeId` 为可选正整数游标；`q` 为可选标题或 BV 号关键词，最多 100 字符；`status` 可选 `IMPORTING` / `SUCCESS` / `FAILED`。非法参数返回 `400`。
+
+响应 data 为 `CursorPage<VideoResponse>`：`{"items":[],"nextCursor":null,"hasMore":false}`。按视频 ID 倒序返回，后续页仅返回 ID 小于 `beforeId` 的记录。存在后续页时 `nextCursor` 为本页最小 ID，否则为 `null`。原视频列表接口保留兼容，前端列表与视频选择器使用分页接口。
+
 ### 获取视频详情
 
 ```
@@ -291,6 +301,16 @@ GET /api/sessions
 
 需要登录。响应 data：`SessionResponse[]`
 
+### 分页获取会话
+
+```http
+GET /api/sessions/page?limit=30&beforeId=100&q=关键词
+```
+
+需要登录。`limit` 默认 30，范围 1～100；`beforeId` 为可选正整数游标；`q` 为可选展示标题关键词，最多 100 字符，全部视频会话按“全部视频知识库”匹配。非法参数返回 `400`。
+
+响应 data 为 `CursorPage<SessionResponse>`，结构和游标规则同视频分页，按会话 ID 倒序返回。原会话列表接口保留兼容。
+
 ### 获取会话详情
 
 ```
@@ -318,6 +338,16 @@ GET /api/sessions/{sessionId}/messages
 ```
 
 需要登录。响应 data：`MessageResponse[]`
+
+### 分页获取消息
+
+```http
+GET /api/sessions/{sessionId}/messages/page?limit=30&beforeId=100
+```
+
+需要登录。`sessionId` 为正整数；`limit` 默认 30，范围 1～100；`beforeId` 为可选正整数。不存在或不属于当前用户的会话返回 `3001`，非法参数返回 `400`。
+
+响应 data 为 `CursorPage<MessageResponse>`。未传游标时取最近一页，传游标后取 ID 小于游标的更早消息；每页 `items` 按 ID 升序排列。存在更早消息时 `nextCursor` 为本页最小 ID，否则为 `null`。原消息列表接口保留兼容；前端初次只取最近一页，向前加载历史，收到真实 `end` 后直接合并本轮消息。
 
 ### 发送消息（流式）
 

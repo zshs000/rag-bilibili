@@ -10,6 +10,7 @@ import com.example.ragbilibili.config.SubtitleProbeProperties;
 import com.example.ragbilibili.dto.request.ImportVideoRequest;
 import com.example.ragbilibili.dto.response.VideoResponse;
 import com.example.ragbilibili.entity.Video;
+import com.example.ragbilibili.entity.VideoChunkCount;
 import com.example.ragbilibili.enums.VideoStatus;
 import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.exception.ErrorCode;
@@ -21,6 +22,7 @@ import com.example.ragbilibili.transformer.SubtitleCleaningTransformer;
 import com.example.ragbilibili.transformer.SubtitleCueChunker;
 import com.example.ragbilibili.transformer.TimestampedSubtitleChunk;
 import com.example.ragbilibili.service.RagDependencyProvider;
+import com.example.ragbilibili.service.VideoQueryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +33,7 @@ import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.document.Document;
+import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 
 import java.time.LocalDateTime;
@@ -49,6 +52,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -94,6 +98,26 @@ class VideoServiceImplTest {
     void setUpRagDependencies() {
         org.mockito.Mockito.lenient().when(ragDependencyProvider.requireVectorStore()).thenReturn(dashVectorStore);
         org.mockito.Mockito.lenient().when(ragDependencyProvider.vectorStoreIfAvailable()).thenReturn(dashVectorStore);
+    }
+
+    @Test
+    void listVideosShouldCountChunksForAllVideosInOneQuery() {
+        ReflectionTestUtils.setField(videoService, "videoQueryService", new VideoQueryService(videoMapper, chunkMapper));
+        Video first = importingVideo();
+        Video second = importingVideo();
+        second.setId(101L);
+        when(videoMapper.selectByUserId(1L)).thenReturn(List.of(first, second));
+        VideoChunkCount count = new VideoChunkCount();
+        count.setVideoId(100L);
+        count.setChunkCount(3);
+        when(chunkMapper.countByVideoIds(List.of(100L, 101L))).thenReturn(List.of(count));
+
+        List<VideoResponse> videos = videoService.listVideos(1L);
+
+        assertEquals(List.of(100L, 101L), videos.stream().map(VideoResponse::getId).toList());
+        assertEquals(List.of(3, 0), videos.stream().map(VideoResponse::getChunkCount).toList());
+        verify(chunkMapper).countByVideoIds(List.of(100L, 101L));
+        verifyNoMoreInteractions(chunkMapper);
     }
 
     @Test

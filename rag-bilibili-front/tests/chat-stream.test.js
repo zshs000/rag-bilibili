@@ -20,13 +20,16 @@ function createChat() {
   const notifications = [];
   const errors = [];
   let historyReads = 0;
+  let fullListReads = 0;
+  let unmount;
+  const pageRequests = [];
   let sessionReads = 0;
   let sessionLoader = async () => ({ id: 1 });
   let historyLoader = async () => [];
   const context = vm.createContext({
     AbortController, Date, Math, Number, Error, setTimeout, clearTimeout,
     ref: (value) => ({ value }),
-    onBeforeUnmount() {},
+    onBeforeUnmount(callback) { unmount = callback; },
     useRoute: () => ({ params: { sessionId: "1" } }),
     useRouter: () => ({ replace: async () => {} }),
     sessionsApi: { detail: async () => { sessionReads += 1; return sessionLoader(); } },
@@ -36,7 +39,13 @@ function createChat() {
         requests.push({ sessionId, payload, handlers, signal, pending });
         return pending.promise;
       },
-      async list() { historyReads += 1; return historyLoader(); },
+      async list() { fullListReads += 1; historyReads += 1; return historyLoader(); },
+      async page(sessionId, params) {
+        historyReads += 1;
+        pageRequests.push({ sessionId, params });
+        const result = await historyLoader(params);
+        return Array.isArray(result) ? { items: result, nextCursor: null, hasMore: false } : result;
+      },
     },
     ElMessage: {
       success: (message) => notifications.push(["success", message]),
@@ -47,10 +56,13 @@ function createChat() {
     logger: { info() {} },
     formatDateTime: (value) => value,
   });
-  vm.runInContext(`${script}\nglobalThis.chat = { sendMessage, abortStream, loadSession, reloadSession, draft, messages, streaming, inlineError };`, context);
+  vm.runInContext(`${script}\nglobalThis.chat = { sendMessage, abortStream, loadSession, reloadSession, loadEarlierMessages, draft, messages, streaming, inlineError, historyCursor, hasMoreHistory };`, context);
   return {
     ...context.chat, requests, notifications, errors,
     historyReads: () => historyReads,
+    fullListReads: () => fullListReads,
+    pageRequests,
+    unmount: () => unmount(),
     sessionReads: () => sessionReads,
     setSessionLoader(loader) { sessionLoader = loader; },
     setHistoryLoader(loader) { historyLoader = loader; },
@@ -83,7 +95,10 @@ test("a real end completes the response and releases the active request", async 
   request.pending.resolve();
   await sending;
   assert.equal(chat.notifications.filter(([level]) => level === "success").length, 1);
-  assert.equal(chat.historyReads(), 1);
+  assert.equal(chat.historyReads(), 0);
+  assert.equal(chat.messages.value[0].id, 1);
+  assert.equal(chat.messages.value[1].id, 2);
+  assert.equal(chat.messages.value[1].content, "answer");
   assert.equal(chat.streaming.value, false);
 });
 
@@ -219,4 +234,110 @@ test("refresh requests do not overlap and submit waits for history refresh", asy
     pendingHistory.resolve([]);
     await Promise.allSettled([refreshing, repeated, sending]);
   }
+});
+
+test("history starts with the latest page and prepends older messages without duplicates", async () => {
+  const chat = createChat();
+  chat.setHistoryLoader(async ({ beforeId }) => beforeId
+    ? { items: [{ id: 1, role: "USER", content: "old" }, { id: 31, role: "USER", content: "stale duplicate" }], nextCursor: null, hasMore: false }
+    : { items: [{ id: 31, role: "USER", content: "recent" }, { id: 32, role: "ASSISTANT", content: "recent answer" }], nextCursor: 31, hasMore: true });
+  await chat.loadSession();
+  assert.equal(chat.pageRequests[0].params.limit, 30);
+  assert.equal(chat.pageRequests[0].params.beforeId, undefined);
+  assert.equal(chat.historyCursor.value, 31);
+  await chat.loadEarlierMessages();
+  assert.equal(chat.pageRequests[1].params.beforeId, 31);
+  assert.deepEqual(Array.from(chat.messages.value, ({ id }) => id), [1, 31, 32]);
+  assert.equal(chat.messages.value[1].content, "recent");
+  assert.equal(chat.hasMoreHistory.value, false);
+  await chat.loadEarlierMessages();
+  assert.equal(chat.historyReads(), 2);
+  assert.equal(chat.fullListReads(), 0);
+});
+
+test("end merges the saved response while keeping older history and its cursor", async () => {
+  const chat = createChat();
+  chat.setHistoryLoader(async () => ({ items: [{ id: 31, role: "USER", content: "history" }], nextCursor: 31, hasMore: true }));
+  await chat.loadSession();
+  chat.draft.value = "question";
+  const sending = chat.sendMessage();
+  const request = chat.requests[0];
+  request.handlers.start({ type: "start", userMessageId: 33 });
+  request.handlers.content({ type: "content", delta: "partial" });
+  const sources = [{ index: 1, snippet: "source" }];
+  request.handlers.end({ type: "end", assistantMessageId: 34, fullContent: "complete", sources });
+  request.pending.resolve();
+  await sending;
+  assert.equal(chat.historyReads(), 1);
+  assert.equal(chat.fullListReads(), 0);
+  assert.deepEqual(Array.from(chat.messages.value, ({ id }) => id), [31, 33, 34]);
+  assert.equal(chat.messages.value[2].content, "complete");
+  assert.equal(chat.messages.value[2].sources, sources);
+  assert.equal(chat.historyCursor.value, 31);
+  assert.equal(chat.hasMoreHistory.value, true);
+});
+
+test("refresh invalidates an older page response that arrives afterward", async () => {
+  const chat = createChat();
+  const older = deferred();
+  chat.setHistoryLoader(async ({ beforeId }) => beforeId
+    ? older.promise
+    : { items: [{ id: 31, role: "USER", content: "initial" }], nextCursor: 31, hasMore: true });
+  await chat.loadSession();
+  const loadingOlder = chat.loadEarlierMessages();
+  chat.setHistoryLoader(async () => ({ items: [{ id: 41, role: "USER", content: "fresh" }], nextCursor: 41, hasMore: true }));
+  await chat.reloadSession();
+  older.resolve({ items: [{ id: 1, role: "USER", content: "stale" }], nextCursor: null, hasMore: false });
+  await loadingOlder;
+  assert.deepEqual(Array.from(chat.messages.value, ({ id }) => id), [41]);
+  assert.equal(chat.historyCursor.value, 41);
+  assert.equal(chat.hasMoreHistory.value, true);
+});
+
+test("earlier history requests are paused during generation and cannot overlap", async () => {
+  const chat = createChat();
+  const older = deferred();
+  chat.setHistoryLoader(async ({ beforeId }) => beforeId
+    ? older.promise
+    : { items: [{ id: 31, role: "USER", content: "initial" }], nextCursor: 31, hasMore: true });
+  await chat.loadSession();
+  chat.draft.value = "question";
+  const sending = chat.sendMessage();
+  await chat.loadEarlierMessages();
+  assert.equal(chat.historyReads(), 1);
+  chat.abortStream();
+  chat.requests[0].pending.reject(Object.assign(new Error("stopped"), { name: "AbortError" }));
+  await sending;
+  const first = chat.loadEarlierMessages();
+  const repeated = chat.loadEarlierMessages();
+  await chat.sendMessage();
+  assert.equal(chat.historyReads(), 2);
+  assert.equal(chat.requests.length, 1);
+  older.resolve({ items: [{ id: 1, role: "USER", content: "old" }], nextCursor: null, hasMore: false });
+  await Promise.all([first, repeated]);
+});
+
+test("an older page failure preserves messages and permits retry", async () => {
+  const chat = createChat();
+  chat.setHistoryLoader(async () => ({ items: [{ id: 31, role: "USER", content: "initial" }], nextCursor: 31, hasMore: true }));
+  await chat.loadSession();
+  chat.setHistoryLoader(async () => { throw new Error("history unavailable"); });
+  await chat.loadEarlierMessages();
+  assert.equal(chat.messages.value[0].id, 31);
+  assert.equal(chat.historyCursor.value, 31);
+  assert.equal(chat.inlineError.value, "history unavailable");
+  chat.setHistoryLoader(async () => ({ items: [{ id: 1, role: "USER", content: "old" }], nextCursor: null, hasMore: false }));
+  await chat.loadEarlierMessages();
+  assert.deepEqual(Array.from(chat.messages.value, ({ id }) => id), [1, 31]);
+});
+
+test("leaving the page ignores a pending history response", async () => {
+  const chat = createChat();
+  const history = deferred();
+  chat.setHistoryLoader(() => history.promise);
+  const loading = chat.loadSession();
+  chat.unmount();
+  history.resolve({ items: [{ id: 1, role: "USER", content: "late" }], nextCursor: null, hasMore: false });
+  await loading;
+  assert.equal(chat.messages.value.length, 0);
 });

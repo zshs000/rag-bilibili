@@ -18,6 +18,15 @@
         ORDER BY create_time ASC
     </select>
 
+    <select id="selectRecentBeforeId" resultMap="BaseResultMap">
+        SELECT id, session_id, role, content, create_time
+        FROM message
+        WHERE session_id = #{sessionId}
+        <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO message (session_id, role, content, create_time)
         VALUES (#{sessionId}, #{role}, #{content}, #{createTime})

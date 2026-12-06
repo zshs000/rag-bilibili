@@ -2,6 +2,7 @@ package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.dto.request.CreateSessionRequest;
 import com.example.ragbilibili.dto.response.SessionResponse;
+import com.example.ragbilibili.dto.response.CursorPage;
 import com.example.ragbilibili.entity.Session;
 import com.example.ragbilibili.entity.SessionWithVideoTitle;
 import com.example.ragbilibili.entity.Video;
@@ -13,6 +14,7 @@ import com.example.ragbilibili.mapper.MessageSourceMapper;
 import com.example.ragbilibili.mapper.SessionMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
 import com.example.ragbilibili.service.SessionService;
+import com.example.ragbilibili.service.CursorQuery;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,6 +75,17 @@ public class SessionServiceImpl implements SessionService {
         return sessions.stream()
                 .map(this::convertToResponse)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public CursorPage<SessionResponse> pageSessions(Long userId, Long beforeId, int limit, String query) {
+        CursorQuery.validate(beforeId, limit, query);
+        List<SessionWithVideoTitle> found = sessionMapper.selectPageWithVideoTitleByUserId(
+                userId, beforeId, limit + 1, CursorQuery.normalizeQuery(query));
+        boolean hasMore = found.size() > limit;
+        List<SessionWithVideoTitle> sessions = found.subList(0, Math.min(limit, found.size()));
+        Long nextCursor = hasMore ? sessions.get(sessions.size() - 1).getId() : null;
+        return new CursorPage<>(sessions.stream().map(this::convertToResponse).toList(), nextCursor, hasMore);
     }
 
     @Override
