@@ -10,6 +10,33 @@ public class DashVectorProperties {
     private Integer defaultTopK = 10;
     private Double similarityThreshold = 0.0;
     private String metric = "cosine";
+    private int embeddingBatchSize = 10;
+    private int embeddingBatchMaxTokens = 6000;
+    private int upsertBatchSize = 10;
+
+    public int getEmbeddingBatchSize() {
+        return embeddingBatchSize;
+    }
+
+    public void setEmbeddingBatchSize(int embeddingBatchSize) {
+        this.embeddingBatchSize = embeddingBatchSize;
+    }
+
+    public int getEmbeddingBatchMaxTokens() {
+        return embeddingBatchMaxTokens;
+    }
+
+    public void setEmbeddingBatchMaxTokens(int embeddingBatchMaxTokens) {
+        this.embeddingBatchMaxTokens = embeddingBatchMaxTokens;
+    }
+
+    public int getUpsertBatchSize() {
+        return upsertBatchSize;
+    }
+
+    public void setUpsertBatchSize(int upsertBatchSize) {
+        this.upsertBatchSize = upsertBatchSize;
+    }
 
     public String getApiKey() {
         return apiKey;
