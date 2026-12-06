@@ -9,6 +9,7 @@ import com.example.ragbilibili.mapper.MessageSourceMapper;
 import com.example.ragbilibili.mapper.SessionMapper;
 import com.example.ragbilibili.mapper.VectorMappingMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
+import com.example.ragbilibili.mapper.VectorCleanupMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
@@ -24,6 +25,8 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 @ExtendWith(MockitoExtension.class)
 class VideoDeleteTxServiceTest {
@@ -46,6 +49,9 @@ class VideoDeleteTxServiceTest {
     @Mock
     private MessageSourceMapper messageSourceMapper;
 
+    @Mock
+    private VectorCleanupMapper cleanupMapper;
+
     @InjectMocks
     private VideoDeleteTxService videoDeleteTxService;
 
@@ -57,16 +63,17 @@ class VideoDeleteTxServiceTest {
         video.setBvid("BV1KMwgeKECx");
         List<String> vectorIds = List.of("1_BV1KMwgeKECx_0", "1_BV1KMwgeKECx_1");
 
-        when(videoMapper.selectById(100L)).thenReturn(video);
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(video);
         when(vectorMappingMapper.selectVectorIdsByVideoId(100L)).thenReturn(vectorIds);
 
         List<String> result = videoDeleteTxService.deleteVideoData(100L, 1L);
 
         assertEquals(vectorIds, result);
-        InOrder inOrder = inOrder(videoMapper, vectorMappingMapper, sessionMapper, messageMapper,
+        InOrder inOrder = inOrder(videoMapper, vectorMappingMapper, sessionMapper, messageMapper, cleanupMapper,
                 messageSourceMapper, chunkMapper);
-        inOrder.verify(videoMapper).selectById(100L);
+        inOrder.verify(videoMapper).selectByIdForUpdate(100L);
         inOrder.verify(vectorMappingMapper).selectVectorIdsByVideoId(100L);
+        inOrder.verify(cleanupMapper).enqueueDeletedVectors(eq(1L), eq(100L), eq(vectorIds), any());
         inOrder.verify(messageSourceMapper).deleteByVideoIdSessions(100L);
         inOrder.verify(messageMapper).deleteByVideoId(100L);
         inOrder.verify(sessionMapper).deleteByVideoId(100L);
@@ -80,7 +87,7 @@ class VideoDeleteTxServiceTest {
         Video video = new Video();
         video.setId(100L);
         video.setUserId(1L);
-        when(videoMapper.selectById(100L)).thenReturn(video);
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(video);
         when(vectorMappingMapper.selectVectorIdsByVideoId(100L)).thenReturn(List.of());
 
         List<String> result = videoDeleteTxService.deleteVideoData(100L, 1L);
@@ -93,7 +100,7 @@ class VideoDeleteTxServiceTest {
 
     @Test
     void deleteVideoDataShouldRejectMissingOrForeignVideo() {
-        when(videoMapper.selectById(100L)).thenReturn(null);
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(null);
 
         BusinessException exception = assertThrows(
                 BusinessException.class,
@@ -102,5 +109,21 @@ class VideoDeleteTxServiceTest {
 
         assertEquals(ErrorCode.VIDEO_NOT_FOUND.getCode(), exception.getCode());
         verify(vectorMappingMapper, never()).selectVectorIdsByVideoId(100L);
+    }
+
+    @Test
+    void deleteVideoDataShouldRejectActiveImportBeforeSchedulingCleanup() {
+        Video video = new Video();
+        video.setId(100L);
+        video.setUserId(1L);
+        video.setStatus("IMPORTING");
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(video);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> videoDeleteTxService.deleteVideoData(100L, 1L));
+
+        assertEquals(ErrorCode.VIDEO_IMPORT_FAILED.getCode(), exception.getCode());
+        verify(cleanupMapper, never()).enqueueDeletedVectors(any(), any(), any(), any());
+        verify(videoMapper, never()).deleteById(any());
     }
 }

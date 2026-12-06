@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.ragbilibili.mapper.VectorCleanupMapper">
+    <resultMap id="BaseResultMap" type="com.example.ragbilibili.entity.VectorCleanupTask">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="video_id" property="videoId"/>
+        <result column="attempt_id" property="attemptId"/>
+        <result column="vector_id" property="vectorId"/>
+        <result column="state" property="state"/>
+        <result column="uncertain_write" property="uncertainWrite"/>
+        <result column="confirmed_delete_time" property="confirmedDeleteTime"/>
+        <result column="retry_count" property="retryCount"/>
+        <result column="next_attempt_time" property="nextAttemptTime"/>
+        <result column="last_error" property="lastError"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="columns">id, user_id, video_id, attempt_id, vector_id, state, uncertain_write,
+        confirmed_delete_time, retry_count, next_attempt_time, last_error, create_time, update_time</sql>
+
+    <insert id="insertImportPlans">
+        INSERT INTO vector_cleanup_task
+        (user_id, video_id, attempt_id, vector_id, state, uncertain_write,
+         retry_count, next_attempt_time, create_time, update_time)
+        VALUES
+        <foreach collection="vectorIds" item="vectorId" separator=",">
+            (#{userId}, #{videoId}, #{attemptId}, #{vectorId}, 'IMPORTING', TRUE,
+             0, #{now}, #{now}, #{now})
+        </foreach>
+    </insert>
+
+    <insert id="enqueueDeletedVectors">
+        INSERT IGNORE INTO vector_cleanup_task
+        (user_id, video_id, attempt_id, vector_id, state, uncertain_write,
+         retry_count, next_attempt_time, create_time, update_time)
+        VALUES
+        <foreach collection="vectorIds" item="vectorId" separator=",">
+            (#{userId}, #{videoId}, NULL, #{vectorId}, 'PENDING', FALSE,
+             0, #{now}, #{now}, #{now})
+        </foreach>
+    </insert>
+
+    <update id="activateImportAttempt">
+        UPDATE vector_cleanup_task
+        SET state = 'PENDING', uncertain_write = TRUE, confirmed_delete_time = NULL,
+            next_attempt_time = #{firstRetryAt}, update_time = #{now}
+        WHERE attempt_id = #{attemptId} AND state = 'IMPORTING'
+    </update>
+
+    <update id="activateAbandonedImportPlans">
+        UPDATE vector_cleanup_task t
+        LEFT JOIN video v ON v.id = t.video_id AND v.user_id = t.user_id
+        SET t.state = 'PENDING', t.uncertain_write = TRUE, t.confirmed_delete_time = NULL,
+            t.next_attempt_time = #{firstRetryAt}, t.update_time = #{now}
+        WHERE t.state = 'IMPORTING' AND (v.id IS NULL OR v.status = 'FAILED')
+    </update>
+
+    <delete id="deleteImportPlans">
+        DELETE FROM vector_cleanup_task WHERE attempt_id = #{attemptId} AND state = 'IMPORTING'
+    </delete>
+
+    <select id="countImportPlans" resultType="int">
+        SELECT COUNT(*) FROM vector_cleanup_task
+        WHERE attempt_id = #{attemptId} AND video_id = #{videoId} AND user_id = #{userId}
+          AND state = 'IMPORTING'
+    </select>
+
+    <select id="selectDue" resultMap="BaseResultMap">
+        SELECT <include refid="columns"/> FROM vector_cleanup_task
+        WHERE state = 'PENDING' AND next_attempt_time &lt;= #{now}
+        ORDER BY next_attempt_time, id LIMIT #{limit}
+    </select>
+
+    <select id="selectDueByVectorIds" resultMap="BaseResultMap">
+        SELECT <include refid="columns"/> FROM vector_cleanup_task
+        WHERE state = 'PENDING' AND next_attempt_time &lt;= #{now}
+          AND vector_id IN
+        <foreach collection="vectorIds" item="vectorId" open="(" separator="," close=")">
+            #{vectorId}
+        </foreach>
+        ORDER BY next_attempt_time, id
+    </select>
+
+    <delete id="deletePendingByIds">
+        DELETE FROM vector_cleanup_task WHERE state = 'PENDING' AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <update id="confirmFirstDeletion">
+        UPDATE vector_cleanup_task
+        SET confirmed_delete_time = #{now}, next_attempt_time = #{nextAttemptAt},
+            last_error = NULL, update_time = #{now}
+        WHERE state = 'PENDING' AND uncertain_write = TRUE AND confirmed_delete_time IS NULL AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <update id="recordFailure">
+        UPDATE vector_cleanup_task
+        SET retry_count = retry_count + 1, last_error = #{reason},
+            next_attempt_time = #{nextAttemptAt}, update_time = CURRENT_TIMESTAMP
+        WHERE state = 'PENDING' AND id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+</mapper>

@@ -16,6 +16,8 @@ public interface VideoMapper {
      */
     Video selectById(@Param("id") Long id);
 
+    Video selectByIdForUpdate(@Param("id") Long id);
+
     /**
      * 根据用户ID和BV号查询视频
      */

@@ -6,6 +6,7 @@ import com.example.ragbilibili.mapper.ChunkMapper;
 import com.example.ragbilibili.mapper.VectorMappingMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
+import com.example.ragbilibili.mapper.VectorCleanupMapper;
 import com.example.ragbilibili.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,18 +33,23 @@ class VideoImportTxServiceTest {
     @Mock private ChunkMapper chunkMapper;
     @Mock private VectorMappingMapper vectorMappingMapper;
     @Mock private VideoImportItemMapper itemMapper;
+    @Mock private VectorCleanupMapper cleanupMapper;
     @InjectMocks private VideoImportTxService service;
 
     @Test
     void finalizeImportSuccessShouldPersistChunkTiming() {
         Video video = new Video();
         video.setId(100L);
+        video.setUserId(1L);
+        video.setStatus("IMPORTING");
         PreparedVideoImportData.PreparedChunkPayload payload =
                 new PreparedVideoImportData.PreparedChunkPayload(
                         0, 1, "字幕正文", "vector-1", 123L, 2, 1250L, 3500L, "ai-zh");
         PreparedVideoImportData prepared = new PreparedVideoImportData(
                 "BV1Test", "标题", "简介", List.of(Document.builder().text("字幕正文").build()),
                 List.of("vector-1"), List.of(payload));
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(video);
+        when(cleanupMapper.countImportPlans(prepared.getAttemptId(), 100L, 1L)).thenReturn(1);
 
         service.finalizeImportSuccess(video, 1L, prepared);
 
@@ -56,6 +62,7 @@ class VideoImportTxServiceTest {
         assertEquals(1250L, chunk.getStartTimeMs());
         assertEquals(3500L, chunk.getEndTimeMs());
         assertEquals("ai-zh", chunk.getSubtitleLanguage());
+        verify(cleanupMapper).deleteImportPlans(prepared.getAttemptId());
     }
 
     @Test
@@ -101,6 +108,42 @@ class VideoImportTxServiceTest {
 
         assertThrows(BusinessException.class,
                 () -> service.createImportingVideo(prepared(), 1L, 101L));
+    }
+
+    @Test
+    void persistsEveryPlannedVectorInVideoCreationTransaction() {
+        PreparedVideoImportData prepared = new PreparedVideoImportData(
+                "BV1Test", "标题", "简介", List.of(), List.of("planned-1", "planned-2"), List.of());
+        doAnswer(invocation -> {
+            Video video = invocation.getArgument(0);
+            video.setId(100L);
+            return 1;
+        }).when(videoMapper).insert(any(Video.class));
+        when(cleanupMapper.insertImportPlans(org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.eq(prepared.getAttemptId()),
+                org.mockito.ArgumentMatchers.eq(prepared.getVectorIds()), any())).thenReturn(2);
+
+        service.createImportingVideo(prepared, 1L);
+
+        verify(cleanupMapper).insertImportPlans(org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.eq(prepared.getAttemptId()),
+                org.mockito.ArgumentMatchers.eq(List.of("planned-1", "planned-2")), any());
+    }
+
+    @Test
+    void finalizeRejectsAttemptWhosePersistedPlanIsMissing() {
+        Video video = new Video();
+        video.setId(100L);
+        video.setUserId(1L);
+        video.setStatus("IMPORTING");
+        when(videoMapper.selectByIdForUpdate(100L)).thenReturn(video);
+        PreparedVideoImportData prepared = new PreparedVideoImportData(
+                "BV1Test", "标题", "简介", List.of(), List.of("planned-1"), List.of());
+
+        assertThrows(BusinessException.class, () -> service.finalizeImportSuccess(video, 1L, prepared));
+
+        verify(chunkMapper, never()).batchInsert(any());
+        verify(cleanupMapper, never()).deleteImportPlans(any());
     }
 
     @Test

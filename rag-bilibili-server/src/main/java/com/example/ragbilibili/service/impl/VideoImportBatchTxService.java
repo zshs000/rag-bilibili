@@ -10,6 +10,7 @@ import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
+import com.example.ragbilibili.mapper.VectorCleanupMapper;
 import com.example.ragbilibili.util.BVIDParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -25,6 +26,7 @@ public class VideoImportBatchTxService {
     @Autowired private VideoImportBatchMapper batchMapper;
     @Autowired private VideoImportItemMapper itemMapper;
     @Autowired private VideoMapper videoMapper;
+    @Autowired private VectorCleanupMapper cleanupMapper;
 
     @Transactional
     public long createBatch(Long userId, List<String> inputs, String credentialsCiphertext) {
@@ -130,6 +132,9 @@ public class VideoImportBatchTxService {
         itemMapper.backfillRunningVideoIds();
         itemMapper.completeRunningWithSuccessfulVideo(LocalDateTime.now());
         videoMapper.markInterruptedImportsFailed("服务重启中断导入，请重试");
+        LocalDateTime now = LocalDateTime.now();
+        cleanupMapper.activateAbandonedImportPlans(now,
+                now.plusSeconds(VectorCleanupService.UNCERTAIN_CONFIRMATION_DELAY_SECONDS));
         itemMapper.resetRunningToQueued();
         for (Long batchId : affectedBatchIds) {
             refreshAndClearCompleted(batchId);

@@ -35,6 +35,7 @@ import org.springframework.stereotype.Service;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class VideoServiceImpl implements VideoService {
@@ -69,6 +70,9 @@ public class VideoServiceImpl implements VideoService {
     private VideoDeleteTxService videoDeleteTxService;
 
     @Autowired
+    private VectorCleanupService vectorCleanupService;
+
+    @Autowired
     private PlaywrightSubtitleProbeService subtitleProbeService;
 
     @Autowired
@@ -93,7 +97,6 @@ public class VideoServiceImpl implements VideoService {
         }
         Video video = null;
         PreparedVideoImportData prepared = null;
-        boolean vectorWritten = false;
 
         try {
             prepared = prepareImportData(request, userId, bvid);
@@ -102,16 +105,16 @@ public class VideoServiceImpl implements VideoService {
                     : videoImportTxService.createImportingVideo(prepared, userId, itemId);
 
             dashVectorStore.add(prepared.getIndexedDocuments());
-            vectorWritten = true;
 
             videoImportTxService.finalizeImportSuccess(video, userId, prepared);
 
             log.info("视频导入成功: userId={}, bvid={}, chunks={}", userId, bvid, prepared.getChunkPayloads().size());
         } catch (BusinessException e) {
+            handleImportFailure(video, prepared, e);
             throw e;
         } catch (Exception e) {
             log.error("视频导入失败: userId={}, bvid={}", userId, bvid, e);
-            handleImportFailure(video, prepared, vectorWritten, e, dashVectorStore);
+            handleImportFailure(video, prepared, e);
             throw new BusinessException(ErrorCode.VIDEO_IMPORT_FAILED);
         }
 
@@ -137,19 +140,7 @@ public class VideoServiceImpl implements VideoService {
         List<String> vectorIds = videoDeleteTxService.deleteVideoData(videoId, userId);
 
         if (!vectorIds.isEmpty()) {
-            DashVectorStore dashVectorStore = ragDependencyProvider.vectorStoreIfAvailable();
-            if (dashVectorStore == null) {
-                log.warn("视频DB已删除，RAG服务不可用，向量等待后续清理: userId={}, videoId={}, vectorCount={}",
-                        userId, videoId, vectorIds.size());
-                return;
-            }
-            try {
-                dashVectorStore.delete(vectorIds);
-                log.info("视频向量删除成功: userId={}, videoId={}, vectorCount={}", userId, videoId, vectorIds.size());
-            } catch (RuntimeException e) {
-                log.error("视频DB已删除，DashVector删除失败，向量可能残留: userId={}, videoId={}, vectorCount={}",
-                        userId, videoId, vectorIds.size(), e);
-            }
+            vectorCleanupService.cleanupNow(vectorIds);
         }
 
         log.info("视频删除流程完成: userId={}, videoId={}", userId, videoId);
@@ -204,10 +195,11 @@ public class VideoServiceImpl implements VideoService {
         List<String> vectorIds = new ArrayList<>(chunks.size());
         List<PreparedVideoImportData.PreparedChunkPayload> chunkPayloads = new ArrayList<>(chunks.size());
         int totalChunks = chunks.size();
+        String attemptId = UUID.randomUUID().toString().replace("-", "");
 
         for (int i = 0; i < chunks.size(); i++) {
             TimestampedSubtitleChunk chunk = chunks.get(i);
-            String vectorId = VectorIDGenerator.generate(userId, subtitles.bvid(), i);
+            String vectorId = VectorIDGenerator.generate(userId, subtitles.bvid(), i, attemptId);
 
             Document indexedDocument = Document.builder()
                     .id(vectorId)
@@ -242,25 +234,16 @@ public class VideoServiceImpl implements VideoService {
                 subtitles.description(),
                 indexedDocuments,
                 vectorIds,
-                chunkPayloads
+                chunkPayloads,
+                attemptId
         );
     }
 
     private void handleImportFailure(Video video,
                                      PreparedVideoImportData prepared,
-                                     boolean vectorWritten,
-                                     Exception exception,
-                                     DashVectorStore dashVectorStore) {
-        if (vectorWritten && prepared != null && !prepared.getVectorIds().isEmpty()) {
-            try {
-                dashVectorStore.delete(prepared.getVectorIds());
-            } catch (Exception deleteException) {
-                log.error("向量补偿删除失败: bvid={}", prepared.getBvid(), deleteException);
-            }
-        }
-
-        if (video != null) {
-            videoStatusWriter.markFailed(video, exception.getMessage());
+                                      Exception exception) {
+        if (video != null && prepared != null) {
+            videoStatusWriter.markFailed(video, exception.getMessage(), prepared.getAttemptId());
         }
     }
 

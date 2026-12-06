@@ -3,7 +3,7 @@ package com.example.ragbilibili.util;
 /**
  * 向量ID生成工具类
  *
- * 向量ID格式：user_id_bvid_chunk_index
+ * 兼容旧向量 ID，新导入在末尾追加本次导入标识。
  * 示例：1001_BV1DCfsBKExV_2
  */
 public class VectorIDGenerator {
@@ -19,6 +19,10 @@ public class VectorIDGenerator {
         return String.format("%d_%s_%d", userId, bvid, chunkIndex);
     }
 
+    public static String generate(Long userId, String bvid, Integer chunkIndex, String attemptId) {
+        return generate(userId, bvid, chunkIndex) + "_" + attemptId;
+    }
+
     /**
      * 解析向量ID
      *
@@ -26,6 +30,7 @@ public class VectorIDGenerator {
      * @return [user_id, bvid, chunk_index]
      */
     public static String[] parse(String vectorId) {
-        return vectorId.split("_", 3);
+        String[] parts = vectorId.split("_", 4);
+        return parts.length > 3 ? java.util.Arrays.copyOf(parts, 3) : parts;
     }
 }

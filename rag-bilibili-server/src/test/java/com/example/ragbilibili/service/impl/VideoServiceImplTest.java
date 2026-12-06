@@ -86,6 +86,9 @@ class VideoServiceImplTest {
     private VideoDeleteTxService videoDeleteTxService;
 
     @Mock
+    private VectorCleanupService vectorCleanupService;
+
+    @Mock
     private PlaywrightSubtitleProbeService subtitleProbeService;
 
     @Mock
@@ -118,6 +121,18 @@ class VideoServiceImplTest {
         assertEquals(List.of(3, 0), videos.stream().map(VideoResponse::getChunkCount).toList());
         verify(chunkMapper).countByVideoIds(List.of(100L, 101L));
         verifyNoMoreInteractions(chunkMapper);
+    }
+
+    @Test
+    void importVideoShouldRejectBeforeCreatingDataWhenRagIsUnavailable() {
+        when(ragDependencyProvider.requireVectorStore())
+                .thenThrow(new BusinessException(ErrorCode.RAG_UNAVAILABLE));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> videoService.importVideo(buildRequest(), 1L));
+
+        assertEquals(4003, exception.getCode());
+        verify(videoImportTxService, never()).createImportingVideo(any(), any());
     }
 
     @Test
@@ -157,18 +172,6 @@ class VideoServiceImplTest {
     }
 
     @Test
-    void importVideoShouldRejectBeforeCreatingDataWhenRagIsUnavailable() {
-        when(ragDependencyProvider.requireVectorStore())
-                .thenThrow(new BusinessException(ErrorCode.RAG_UNAVAILABLE));
-
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> videoService.importVideo(buildRequest(), 1L));
-
-        assertEquals(4003, exception.getCode());
-        verify(videoImportTxService, never()).createImportingVideo(any(), any());
-    }
-
-    @Test
     void importVideoShouldInsertVideoAfterFetchingTitle() {
         ImportVideoRequest request = buildRequest();
 
@@ -188,6 +191,10 @@ class VideoServiceImplTest {
             verify(dashVectorStore, times(1)).add(any());
             verify(videoImportTxService, times(1)).createImportingVideo(any(PreparedVideoImportData.class), eq(1L));
             verify(videoImportTxService, times(1)).finalizeImportSuccess(any(Video.class), eq(1L), any(PreparedVideoImportData.class));
+            InOrder importOrder = inOrder(videoImportTxService, dashVectorStore);
+            importOrder.verify(videoImportTxService).createImportingVideo(any(), eq(1L));
+            importOrder.verify(dashVectorStore).add(any());
+            importOrder.verify(videoImportTxService).finalizeImportSuccess(any(), eq(1L), any());
             verify(subtitleProbeService, never()).probe(any(), any());
 
             @SuppressWarnings("unchecked")
@@ -224,7 +231,7 @@ class VideoServiceImplTest {
             assertEquals("已读取到字幕，但清洗后未保留有效内容，当前视频暂不支持导入。", exception.getMessage());
             verify(videoImportTxService, never()).createImportingVideo(any(), any());
             verify(dashVectorStore, never()).add(any());
-            verify(videoStatusWriter, never()).markFailed(any(Video.class), any());
+            verify(videoStatusWriter, never()).markFailed(any(Video.class), any(), any());
             verify(subtitleProbeService, never()).probe(any(), any());
         }
     }
@@ -328,7 +335,10 @@ class VideoServiceImplTest {
             assertThrows(BusinessException.class, () -> videoService.importVideo(request, 1L));
 
             ArgumentCaptor<Video> videoCaptor = ArgumentCaptor.forClass(Video.class);
-            verify(videoStatusWriter, times(1)).markFailed(videoCaptor.capture(), eq("DashVector 写入失败"));
+            ArgumentCaptor<PreparedVideoImportData> preparedCaptor = ArgumentCaptor.forClass(PreparedVideoImportData.class);
+            verify(videoImportTxService).createImportingVideo(preparedCaptor.capture(), eq(1L));
+            verify(videoStatusWriter, times(1)).markFailed(videoCaptor.capture(), eq("DashVector 写入失败"),
+                    eq(preparedCaptor.getValue().getAttemptId()));
             assertEquals(100L, videoCaptor.getValue().getId());
             verify(dashVectorStore, never()).delete(org.mockito.ArgumentMatchers.<java.util.List<String>>any());
             verify(videoImportTxService, never()).finalizeImportSuccess(any(Video.class), any(), any());
@@ -336,7 +346,7 @@ class VideoServiceImplTest {
     }
 
     @Test
-    void importVideoShouldDeleteVectorsWhenFinalizeFailsAfterVectorWrite() {
+    void importVideoShouldActivateDurableCleanupWhenFinalizeFailsAfterVectorWrite() {
         ImportVideoRequest request = buildRequest();
 
         BilibiliVideoSubtitles subtitles = subtitles();
@@ -354,8 +364,8 @@ class VideoServiceImplTest {
 
             assertThrows(BusinessException.class, () -> videoService.importVideo(request, 1L));
 
-            verify(dashVectorStore, times(1)).delete(org.mockito.ArgumentMatchers.<java.util.List<String>>any());
-            verify(videoStatusWriter, times(1)).markFailed(any(Video.class), eq("finalize failed"));
+            verify(dashVectorStore, never()).delete(org.mockito.ArgumentMatchers.<java.util.List<String>>any());
+            verify(videoStatusWriter, times(1)).markFailed(any(Video.class), eq("finalize failed"), any());
         }
     }
 
@@ -366,12 +376,12 @@ class VideoServiceImplTest {
 
         videoService.deleteVideo(100L, 1L);
 
-        InOrder inOrder = inOrder(videoDeleteTxService, dashVectorStore);
+        InOrder inOrder = inOrder(videoDeleteTxService, vectorCleanupService);
         inOrder.verify(videoDeleteTxService, times(1)).deleteVideoData(100L, 1L);
-        inOrder.verify(dashVectorStore, times(1)).delete(vectorIds);
+        inOrder.verify(vectorCleanupService, times(1)).cleanupNow(vectorIds);
 
         verify(videoDeleteTxService, times(1)).deleteVideoData(100L, 1L);
-        verify(dashVectorStore, times(1)).delete(vectorIds);
+        verify(vectorCleanupService, times(1)).cleanupNow(vectorIds);
     }
 
     @Test
@@ -381,19 +391,24 @@ class VideoServiceImplTest {
         videoService.deleteVideo(100L, 1L);
 
         verify(videoDeleteTxService, times(1)).deleteVideoData(100L, 1L);
-        verify(dashVectorStore, never()).delete(org.mockito.ArgumentMatchers.<java.util.List<String>>any());
+        verify(vectorCleanupService, never()).cleanupNow(any());
     }
 
     @Test
-    void deleteVideoShouldNotFailUserWhenVectorDeleteFailsAfterDatabaseDelete() {
-        List<String> vectorIds = List.of("1_BV1KMwgeKECx_0");
-        when(videoDeleteTxService.deleteVideoData(100L, 1L)).thenReturn(vectorIds);
-        doThrow(new RuntimeException("DashVector 删除失败")).when(dashVectorStore).delete(vectorIds);
+    void importVideoShouldActivateCleanupWhenFinalizeRejectsCurrentAttempt() {
+        BilibiliVideoSubtitles subtitles = subtitles();
+        stubChunking(subtitles);
+        when(videoImportTxService.createImportingVideo(any(), eq(1L))).thenReturn(importingVideo());
+        doThrow(new BusinessException(ErrorCode.VIDEO_IMPORT_FAILED))
+                .when(videoImportTxService).finalizeImportSuccess(any(), eq(1L), any());
 
-        videoService.deleteVideo(100L, 1L);
+        try (MockedConstruction<BilibiliDocumentReader> ignored = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenReturn(List.of(subtitles)))) {
+            assertThrows(BusinessException.class, () -> videoService.importVideo(buildRequest(), 1L));
 
-        verify(videoDeleteTxService, times(1)).deleteVideoData(100L, 1L);
-        verify(dashVectorStore, times(1)).delete(vectorIds);
+            verify(videoStatusWriter).markFailed(any(), eq(ErrorCode.VIDEO_IMPORT_FAILED.getMessage()), any());
+        }
     }
 
     private ImportVideoRequest buildRequest() {

@@ -3,6 +3,7 @@ package com.example.ragbilibili.service.impl;
 import org.springframework.ai.document.Document;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 事务外准备好的导入数据。
@@ -15,6 +16,7 @@ public class PreparedVideoImportData {
     private final List<Document> indexedDocuments;
     private final List<String> vectorIds;
     private final List<PreparedChunkPayload> chunkPayloads;
+    private final String attemptId;
 
     public PreparedVideoImportData(String bvid,
                                    String title,
@@ -22,12 +24,24 @@ public class PreparedVideoImportData {
                                    List<Document> indexedDocuments,
                                    List<String> vectorIds,
                                    List<PreparedChunkPayload> chunkPayloads) {
+        this(bvid, title, description, indexedDocuments, vectorIds, chunkPayloads,
+                UUID.randomUUID().toString().replace("-", ""));
+    }
+
+    public PreparedVideoImportData(String bvid,
+                                   String title,
+                                   String description,
+                                   List<Document> indexedDocuments,
+                                   List<String> vectorIds,
+                                   List<PreparedChunkPayload> chunkPayloads,
+                                   String attemptId) {
         this.bvid = bvid;
         this.title = title;
         this.description = description;
         this.indexedDocuments = List.copyOf(indexedDocuments);
         this.vectorIds = List.copyOf(vectorIds);
         this.chunkPayloads = List.copyOf(chunkPayloads);
+        this.attemptId = attemptId;
     }
 
     public String getBvid() {
@@ -52,6 +66,10 @@ public class PreparedVideoImportData {
 
     public List<PreparedChunkPayload> getChunkPayloads() {
         return chunkPayloads;
+    }
+
+    public String getAttemptId() {
+        return attemptId;
     }
 
     public static class PreparedChunkPayload {

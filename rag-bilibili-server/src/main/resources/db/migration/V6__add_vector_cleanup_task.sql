@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS `vector_cleanup_task` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT NOT NULL,
+    `video_id` BIGINT NOT NULL,
+    `attempt_id` VARCHAR(36) NULL COMMENT '导入尝试ID；普通视频删除为空',
+    `vector_id` VARCHAR(255) NOT NULL,
+    `state` VARCHAR(20) NOT NULL COMMENT 'IMPORTING/PENDING',
+    `uncertain_write` BOOLEAN NOT NULL DEFAULT FALSE COMMENT '不确定写入需两轮间隔删除确认',
+    `confirmed_delete_time` DATETIME NULL,
+    `retry_count` INT NOT NULL DEFAULT 0,
+    `next_attempt_time` DATETIME NOT NULL,
+    `last_error` VARCHAR(500) NULL,
+    `create_time` DATETIME NOT NULL,
+    `update_time` DATETIME NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_cleanup_vector_id` (`vector_id`),
+    KEY `idx_cleanup_due` (`state`, `next_attempt_time`, `id`),
+    KEY `idx_cleanup_attempt` (`attempt_id`, `state`),
+    KEY `idx_cleanup_video` (`video_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='向量写入计划及持久化清理任务';

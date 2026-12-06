@@ -6,6 +6,7 @@ import com.example.ragbilibili.entity.Video;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
+import com.example.ragbilibili.mapper.VectorCleanupMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +29,7 @@ class VideoImportBatchTxServiceTest {
     @Mock private VideoImportBatchMapper batchMapper;
     @Mock private VideoImportItemMapper itemMapper;
     @Mock private VideoMapper videoMapper;
+    @Mock private VectorCleanupMapper cleanupMapper;
     @InjectMocks private VideoImportBatchTxService service;
 
     @Test
@@ -143,10 +145,11 @@ class VideoImportBatchTxServiceTest {
 
         service.recoverInterruptedItems();
 
-        var order = inOrder(itemMapper, videoMapper, batchMapper);
+        var order = inOrder(itemMapper, videoMapper, batchMapper, cleanupMapper);
         order.verify(itemMapper).backfillRunningVideoIds();
         order.verify(itemMapper).completeRunningWithSuccessfulVideo(any());
         order.verify(videoMapper).markInterruptedImportsFailed("服务重启中断导入，请重试");
+        order.verify(cleanupMapper).activateAbandonedImportPlans(any(), any());
         order.verify(itemMapper).resetRunningToQueued();
         order.verify(batchMapper).refreshSummary(10L);
         verify(batchMapper).refreshSummary(11L);
