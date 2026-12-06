@@ -304,6 +304,8 @@ Vite 开发服务器会把 `/api/*` 代理到 `VITE_PROXY_TARGET`，默认是 `h
 - 导入链路采用事务外准备、短事务落库和失败补偿；写入向量前持久化本次导入的独立向量 ID，失败或重启后由清理任务重试删除。
 - 删除视频时，数据库删除与清理任务入库在同一事务提交，远端删除失败不影响接口成功；后台每 10 秒检查待清理任务，失败后退避重试。导入中的视频暂不允许删除。
 - Embedding 默认每批最多 10 个分片、6000 个估算 token，向量写入每批最多 10 条；可通过 `spring.ai.alibaba.dashvector.embedding-batch-size`、`embedding-batch-max-tokens`、`upsert-batch-size` 调整。
+- 对话默认限制每个实例同时生成 20 路、每用户 2 路、每会话 1 路，对应 `rag.chat.max-global-concurrent`、`max-user-concurrent`、`max-session-concurrent`。完成、失败、取消或超时后释放名额。
+- `rag.chat.max-input-tokens` 默认 4096，`prompt-tokens` 默认 12000（含输出预留），`reserved-output-tokens` 默认 2048。使用 JTokkit 估算 token，按预算保留最近完整历史轮次；当前问题和检索内容超预算时结束本轮并返回错误。
 - 注册开关由后端配置项 `register.enabled` 控制，默认开启
 - 仓库内部分历史文档与当前代码实现存在少量差异，建议以实际工程配置与源码为准
 

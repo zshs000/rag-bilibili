@@ -1,6 +1,7 @@
 package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.vectorstore.dashvector.DashVectorStore;
+import com.example.ragbilibili.config.ChatProperties;
 import com.example.ragbilibili.dto.sse.SseContentEvent;
 import com.example.ragbilibili.dto.sse.SseEndEvent;
 import com.example.ragbilibili.dto.sse.SseStartEvent;
@@ -24,9 +25,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -39,9 +39,7 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class ChatServiceImpl implements ChatService {
@@ -69,12 +67,21 @@ public class ChatServiceImpl implements ChatService {
     private AssistantMessageTxService assistantMessageTxService;
 
     @Autowired
+    private ChatProperties chatProperties;
+
+    @Autowired
+    private ChatQuotaManager quotaManager;
+
+    @Autowired
+    private ChatPromptBudget promptBudget;
+
+    @Autowired
     @Qualifier("taskExecutor")
     private TaskExecutor taskExecutor;
 
     private static final int TOP_K = 5;
     private static final long SSE_TIMEOUT = 60000L;
-    private static final int MAX_HISTORY = 10;
+    private static final int HISTORY_FETCH_LIMIT = 20;
 
     @Override
     public SseEmitter streamMessage(Long sessionId, String content, Long userId) {
@@ -83,10 +90,23 @@ public class ChatServiceImpl implements ChatService {
         if (session == null || !session.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.SESSION_NOT_FOUND);
         }
+        promptBudget.validateInput(content);
 
         DashVectorStore dashVectorStore = ragDependencyProvider.requireVectorStore();
         ChatClient.Builder chatClientBuilder = ragDependencyProvider.requireChatClientBuilder();
+        ChatQuotaManager.Lease lease = quotaManager.acquire(userId, sessionId);
+        try {
+            return startStream(session, content, userId, dashVectorStore, chatClientBuilder, lease);
+        } catch (RuntimeException error) {
+            lease.close();
+            throw error;
+        }
+    }
 
+    private SseEmitter startStream(Session session, String content, Long userId,
+                                   DashVectorStore dashVectorStore, ChatClient.Builder chatClientBuilder,
+                                   ChatQuotaManager.Lease lease) {
+        Long sessionId = session.getId();
         // 2. 保存用户消息
         Message userMessage = new Message();
         userMessage.setSessionId(sessionId);
@@ -97,10 +117,10 @@ public class ChatServiceImpl implements ChatService {
 
         // 3. 创建 SSE Emitter
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT);
-        ChatStreamLifecycle lifecycle = new ChatStreamLifecycle(emitter, objectMapper);
+        ChatStreamLifecycle lifecycle = new ChatStreamLifecycle(emitter, objectMapper, lease::close);
 
         // 4. 使用TaskExecutor异步处理
-        taskExecutor.execute(() -> {
+        Runnable generationTask = () -> {
             try {
                 if (!lifecycle.isActive()) {
                     return;
@@ -111,7 +131,12 @@ public class ChatServiceImpl implements ChatService {
                     return;
                 }
 
-                // 6. RAG 检索
+                // 6. 在检索前读取有限历史，排除刚插入的当前用户消息。
+                List<Message> historyMessages = messageMapper.selectRecentBeforeId(
+                        sessionId, userMessage.getId(), HISTORY_FETCH_LIMIT);
+                if (!lifecycle.isActive()) {
+                    return;
+                }
                 List<Document> relevantDocs = retrieveRelevantDocuments(session, content, userId, dashVectorStore);
                 if (!lifecycle.isActive()) {
                     return;
@@ -123,13 +148,10 @@ public class ChatServiceImpl implements ChatService {
                 // 7. 构建上下文
                 String context = citationService.buildContext(relevantDocs, sourceResolution);
 
-                // 8. 获取历史消息（排除刚插入的当前用户消息）
-                List<Message> historyMessages = messageMapper.selectBySessionId(sessionId);
-                List<org.springframework.ai.chat.messages.Message> springAiMessages =
-                        buildMessageHistory(historyMessages, userMessage.getId());
-
                 // 9. 构建提示词
                 String systemPrompt = buildSystemPrompt(context);
+                List<org.springframework.ai.chat.messages.Message> springAiMessages =
+                        promptBudget.selectHistory(systemPrompt, content, historyMessages);
                 if (!lifecycle.isActive()) {
                     return;
                 }
@@ -140,6 +162,7 @@ public class ChatServiceImpl implements ChatService {
                         .system(systemPrompt)
                         .messages(springAiMessages)
                         .user(content)
+                        .options(ChatOptions.builder().maxTokens(chatProperties.getReservedOutputTokens()).build())
                         .stream()
                         .chatResponse();
 
@@ -205,7 +228,13 @@ public class ChatServiceImpl implements ChatService {
                 log.error("对话处理失败: sessionId={}, userId={}", sessionId, userId, e);
                 lifecycle.fail(e);
             }
-        });
+        };
+        try {
+            taskExecutor.execute(generationTask);
+        } catch (RuntimeException error) {
+            log.error("提交对话任务失败: sessionId={}, userId={}", sessionId, userId, error);
+            lifecycle.fail(error);
+        }
 
         return emitter;
     }
@@ -267,24 +296,6 @@ public class ChatServiceImpl implements ChatService {
         }
 
         return context.toString();
-    }
-
-    /**
-     * 构建聊天历史（滑动窗口，转换为 Spring AI Message 类型）
-     */
-    private List<org.springframework.ai.chat.messages.Message> buildMessageHistory(
-            List<Message> messages, Long excludeId) {
-        List<Message> filtered = messages.stream()
-                .filter(m -> !m.getId().equals(excludeId))
-                .sorted(Comparator.comparing(Message::getCreateTime))
-                .collect(Collectors.toList());
-
-        int start = Math.max(0, filtered.size() - MAX_HISTORY);
-        return filtered.subList(start, filtered.size()).stream()
-                .map(m -> m.getRole().equals(MessageRole.USER.getCode())
-                        ? new UserMessage(m.getContent())
-                        : new AssistantMessage(m.getContent()))
-                .collect(Collectors.toList());
     }
 
     /**

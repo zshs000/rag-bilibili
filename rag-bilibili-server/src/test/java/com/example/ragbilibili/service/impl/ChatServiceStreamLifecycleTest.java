@@ -1,10 +1,12 @@
 package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.dto.response.MessageSourceResponse;
+import com.example.ragbilibili.config.ChatProperties;
 import com.example.ragbilibili.entity.Message;
 import com.example.ragbilibili.entity.MessageSource;
 import com.example.ragbilibili.entity.Session;
 import com.example.ragbilibili.enums.SessionType;
+import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.mapper.MessageMapper;
 import com.example.ragbilibili.mapper.SessionMapper;
 import com.example.ragbilibili.service.CitationService;
@@ -17,10 +19,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -39,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -50,6 +55,8 @@ class ChatServiceStreamLifecycleTest {
     private AssistantMessageTxService assistantMessageTxService;
     private CitationService citationService;
     private ChatClient chatClient;
+    private ChatProperties properties;
+    private ChatQuotaManager quotaManager;
     private MockedConstruction<SseEmitter> emitterConstruction;
     private final AtomicReference<Runnable> task = new AtomicReference<>();
     private final AtomicReference<Runnable> timeout = new AtomicReference<>();
@@ -70,6 +77,8 @@ class ChatServiceStreamLifecycleTest {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
         TaskExecutor executor = command -> task.set(command);
+        properties = new ChatProperties();
+        quotaManager = new ChatQuotaManager(properties);
         ReflectionTestUtils.setField(service, "sessionMapper", sessionMapper);
         ReflectionTestUtils.setField(service, "messageMapper", messageMapper);
         ReflectionTestUtils.setField(service, "ragDependencyProvider", dependencies);
@@ -77,6 +86,9 @@ class ChatServiceStreamLifecycleTest {
         ReflectionTestUtils.setField(service, "citationService", citationService);
         ReflectionTestUtils.setField(service, "assistantMessageTxService", assistantMessageTxService);
         ReflectionTestUtils.setField(service, "taskExecutor", executor);
+        ReflectionTestUtils.setField(service, "chatProperties", properties);
+        ReflectionTestUtils.setField(service, "quotaManager", quotaManager);
+        ReflectionTestUtils.setField(service, "promptBudget", new ChatPromptBudget(properties));
         Session session = new Session();
         session.setId(10L);
         session.setUserId(7L);
@@ -89,7 +101,7 @@ class ChatServiceStreamLifecycleTest {
             invocation.<Message>getArgument(0).setId(100L);
             return 1;
         }).when(messageMapper).insert(any());
-        when(messageMapper.selectBySessionId(10L)).thenReturn(List.of());
+        when(messageMapper.selectRecentBeforeId(10L, 100L, 20)).thenReturn(List.of());
         when(vectorStore.similaritySearch(any(org.springframework.ai.vectorstore.SearchRequest.class)))
                 .thenReturn(List.of());
         when(citationService.resolve(anyList(), eq(7L)))
@@ -147,6 +159,7 @@ class ChatServiceStreamLifecycleTest {
         completion.get().run();
         verify(emitter).complete();
         verify(emitter, never()).completeWithError(any());
+        assertQuotaAvailable();
     }
 
     @Test
@@ -165,6 +178,7 @@ class ChatServiceStreamLifecycleTest {
         assertThat(eventNames()).doesNotContain("end");
         verifyNoInteractions(assistantMessageTxService);
         verify(emitter, times(1)).completeWithError(any());
+        assertQuotaAvailable();
     }
 
     @Test
@@ -261,6 +275,22 @@ class ChatServiceStreamLifecycleTest {
     }
 
     @Test
+    void cancellationDuringHistoryReadSkipsRetrievalAfterTheDatabaseReturns() {
+        when(messageMapper.selectRecentBeforeId(10L, 100L, 20)).thenAnswer(call -> {
+            completion.get().run();
+            return List.of();
+        });
+        start(Flux.never());
+
+        task.get().run();
+
+        verifyNoInteractions(vectorStore, assistantMessageTxService);
+        verify(chatClient, never()).prompt();
+        assertThat(eventNames()).containsExactly("start");
+        assertQuotaAvailable();
+    }
+
+    @Test
     void sendFailureCancelsEvenWhenSourceEmitsSynchronouslyDuringSubscribe() {
         AtomicBoolean cancelled = new AtomicBoolean();
         failingEvent = "content";
@@ -289,6 +319,7 @@ class ChatServiceStreamLifecycleTest {
         assertThat(eventNames()).containsExactly("start", "content", "error");
         verifyNoInteractions(assistantMessageTxService);
         verify(emitter, times(1)).completeWithError(any());
+        assertQuotaAvailable();
     }
 
     @Test
@@ -301,6 +332,7 @@ class ChatServiceStreamLifecycleTest {
 
         assertThat(eventNames()).containsExactly("start", "content", "error");
         verify(emitter, times(1)).completeWithError(any());
+        assertQuotaAvailable();
     }
 
     @Test
@@ -323,6 +355,9 @@ class ChatServiceStreamLifecycleTest {
         try {
             assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
             timeoutCallback().run();
+            assertThatThrownBy(() -> quotaManager.acquire(7L, 10L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code").isEqualTo(1006);
         } finally {
             allowCommit.countDown();
         }
@@ -332,6 +367,9 @@ class ChatServiceStreamLifecycleTest {
         assertThat(eventNames()).doesNotContain("end");
         verify(emitter, never()).complete();
         verify(emitter, times(1)).completeWithError(any());
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
     }
 
     @Test
@@ -344,13 +382,152 @@ class ChatServiceStreamLifecycleTest {
         verify(assistantMessageTxService, times(1)).save(10L, 7L, "完整回答", List.of());
         assertThat(eventNames()).containsExactly("start", "content");
         verify(emitter, times(1)).completeWithError(any());
+        assertQuotaAvailable();
+    }
+
+    @Test
+    void rejectsTokenLimitBeforeSavingUserMessageOrTakingQuota() {
+        properties.setMaxInputTokens(1);
+
+        assertThatThrownBy(() -> service.streamMessage(10L, "这是一条明显超出单个token的消息", 7L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(400);
+
+        verify(messageMapper, never()).insert(any());
+        try (ChatQuotaManager.Lease ignored = quotaManager.acquire(7L, 10L)) {
+            assertThat(ignored).isNotNull();
+        }
+    }
+
+    @Test
+    void busySessionRejectsBeforeSavingUserMessage() {
+        try (ChatQuotaManager.Lease ignored = quotaManager.acquire(7L, 10L)) {
+            assertThatThrownBy(() -> service.streamMessage(10L, "问题", 7L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code").isEqualTo(1006);
+        }
+        verify(messageMapper, never()).insert(any());
+    }
+
+    @Test
+    void cancellationReleasesQuotaExactlyOnce() {
+        start(Flux.never());
+        task.get().run();
+        assertThatThrownBy(() -> quotaManager.acquire(7L, 10L))
+                .isInstanceOf(BusinessException.class)
+                .extracting("code").isEqualTo(1006);
+        completion.get().run();
+        completion.get().run();
+
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            completion.get().run();
+            assertThatThrownBy(() -> quotaManager.acquire(7L, 10L))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("code").isEqualTo(1006);
+        }
+    }
+
+    @Test
+    void insertFailureReturnsQuotaToPool() {
+        doThrow(new IllegalStateException("数据库不可用")).when(messageMapper).insert(any());
+
+        assertThatThrownBy(() -> service.streamMessage(10L, "问题", 7L))
+                .isInstanceOf(IllegalStateException.class);
+
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
+    }
+
+    @Test
+    void taskSubmissionFailureSendsErrorAndReturnsQuota() {
+        ReflectionTestUtils.setField(service, "taskExecutor", (TaskExecutor) command -> {
+            throw new org.springframework.core.task.TaskRejectedException("线程池关闭");
+        });
+
+        SseEmitter emitter = service.streamMessage(10L, "问题", 7L);
+
+        assertThat(eventNames()).containsExactly("error");
+        verify(emitter).completeWithError(any());
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
+    }
+
+    @Test
+    void mandatoryPromptOverBudgetDoesNotStartModelAndReturnsQuota() {
+        properties.setPromptTokens(properties.getReservedOutputTokens() + 1);
+        start(Flux.never());
+
+        task.get().run();
+
+        assertThat(eventNames()).containsExactly("start", "error");
+        verify(chatClient, never()).prompt();
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
+    }
+
+    @Test
+    void usesCurrentMessageAsHistoryBoundaryAndConstrainsOutputTokens() {
+        properties.setReservedOutputTokens(321);
+        start(Flux.just(response("完整回答")));
+
+        task.get().run();
+
+        verify(messageMapper).selectRecentBeforeId(10L, 100L, 20);
+        verify(messageMapper, never()).selectBySessionId(anyLong());
+        ArgumentCaptor<ChatOptions> options = ArgumentCaptor.forClass(ChatOptions.class);
+        verify(chatClient.prompt().system(anyString()).messages(anyList()).user(anyString()))
+                .options(options.capture());
+        assertThat(options.getValue().getMaxTokens()).isEqualTo(321);
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
+    }
+
+    @Test
+    void savedAnswerReleasesQuotaBeforeBlockedEndWrite() throws Exception {
+        CountDownLatch writingEnd = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        SseEmitter emitter = start(Flux.just(response("完整回答")));
+        doAnswer(call -> {
+            StringBuilder encoded = new StringBuilder();
+            call.<SseEmitter.SseEventBuilder>getArgument(0).build()
+                    .forEach(part -> encoded.append(part.getData()));
+            if (encoded.toString().startsWith("event:end\n")) {
+                writingEnd.countDown();
+                assertThat(releaseWrite.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            return null;
+        }).when(emitter).send(any(SseEmitter.SseEventBuilder.class));
+        CompletableFuture<Void> generation = CompletableFuture.runAsync(() -> task.get().run());
+        try {
+            assertThat(writingEnd.await(5, TimeUnit.SECONDS)).isTrue();
+            assertQuotaAvailable();
+        } finally {
+            releaseWrite.countDown();
+        }
+        generation.get(5, TimeUnit.SECONDS);
+        verify(assistantMessageTxService).save(10L, 7L, "完整回答", List.of());
+    }
+
+    private void assertQuotaAvailable() {
+        try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
+            assertThat(next).isNotNull();
+        }
     }
 
     private SseEmitter start(Flux<ChatResponse> responses) {
+        return start("问题", responses);
+    }
+
+    private SseEmitter start(String content, Flux<ChatResponse> responses) {
         when(chatClient.prompt().system(anyString()).messages(anyList()).user(anyString())
-                .stream().chatResponse()).thenReturn(responses);
+                .options(any(ChatOptions.class)).stream().chatResponse()).thenReturn(responses);
+        clearInvocations(chatClient.prompt().system(anyString()).messages(anyList()).user(anyString()));
         clearInvocations(chatClient);
-        return service.streamMessage(10L, "问题", 7L);
+        return service.streamMessage(10L, content, 7L);
     }
 
     private Runnable timeoutCallback() {

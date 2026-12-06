@@ -83,6 +83,35 @@ class MessageControllerTest {
     }
 
     @Test
+    void testStreamMessageShouldRejectMoreThan8000CharactersBeforeCallingService() throws Exception {
+        SendMessageRequest request = new SendMessageRequest();
+        request.setContent("a".repeat(8001));
+
+        mockMvc.perform(post("/api/sessions/1/messages/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("消息内容最多8000字符"));
+
+        verifyNoInteractions(chatService);
+    }
+
+    @Test
+    void testStreamMessageAccepts8000CharactersForServiceTokenValidation() throws Exception {
+        String content = "a".repeat(8000);
+        when(chatService.streamMessage(1L, content, 1L)).thenReturn(new SseEmitter());
+        SendMessageRequest request = new SendMessageRequest();
+        request.setContent(content);
+
+        mockMvc.perform(post("/api/sessions/1/messages/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(request().asyncStarted());
+    }
+
+    @Test
     void testListMessages() throws Exception {
         MessageResponse message1 = new MessageResponse();
         message1.setId(1L);

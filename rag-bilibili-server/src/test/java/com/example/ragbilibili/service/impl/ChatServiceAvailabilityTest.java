@@ -22,6 +22,7 @@ class ChatServiceAvailabilityTest {
     @Mock private SessionMapper sessionMapper;
     @Mock private MessageMapper messageMapper;
     @Mock private RagDependencyProvider ragDependencyProvider;
+    @Mock private ChatPromptBudget promptBudget;
     @InjectMocks private ChatServiceImpl service;
 
     @Test

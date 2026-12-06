@@ -20,12 +20,14 @@ final class ChatStreamLifecycle {
     private final ObjectMapper objectMapper;
     private final AtomicReference<State> state = new AtomicReference<>(State.ACTIVE);
     private final Disposable.Swap subscription = Disposables.swap();
+    private final Runnable onTerminal;
     private final Object transportLock = new Object();
     private boolean transportClosed;
 
-    ChatStreamLifecycle(SseEmitter emitter, ObjectMapper objectMapper) {
+    ChatStreamLifecycle(SseEmitter emitter, ObjectMapper objectMapper, Runnable onTerminal) {
         this.emitter = emitter;
         this.objectMapper = objectMapper;
+        this.onTerminal = onTerminal;
         emitter.onTimeout(() -> closeWithError(new TimeoutException("回答生成超时")));
         emitter.onCompletion(this::disconnect);
         emitter.onError(ignored -> disconnect());
@@ -63,6 +65,7 @@ final class ChatStreamLifecycle {
         if (!state.compareAndSet(State.SAVING, State.COMPLETED)) {
             return;
         }
+        onTerminal.run();
         try {
             synchronized (transportLock) {
                 if (!transportClosed && send("end", endEvent.get())) {
@@ -83,6 +86,7 @@ final class ChatStreamLifecycle {
                 && !state.compareAndSet(State.SAVING, State.FAILED)) {
             return;
         }
+        onTerminal.run();
         try {
             send("error", new SseErrorEvent(error.getMessage() == null ? "处理失败" : error.getMessage()));
         } catch (Exception ignored) {
@@ -94,7 +98,9 @@ final class ChatStreamLifecycle {
 
     private void closeWithError(Throwable error) {
         // 取消不等待网络写返回；传输收尾仍与发送互斥。
-        state.compareAndSet(State.ACTIVE, State.CANCELLED);
+        if (state.compareAndSet(State.ACTIVE, State.CANCELLED)) {
+            onTerminal.run();
+        }
         subscription.dispose();
         boolean close;
         synchronized (transportLock) {
@@ -108,7 +114,9 @@ final class ChatStreamLifecycle {
 
     private void disconnect() {
         // 已开始的保存事务允许在断开后完成。
-        state.compareAndSet(State.ACTIVE, State.CANCELLED);
+        if (state.compareAndSet(State.ACTIVE, State.CANCELLED)) {
+            onTerminal.run();
+        }
         subscription.dispose();
         synchronized (transportLock) {
             transportClosed = true;
