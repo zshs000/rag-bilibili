@@ -20,20 +20,23 @@ function createChat() {
   const notifications = [];
   const errors = [];
   let historyReads = 0;
+  let sessionReads = 0;
+  let sessionLoader = async () => ({ id: 1 });
+  let historyLoader = async () => [];
   const context = vm.createContext({
     AbortController, Date, Math, Number, Error, setTimeout, clearTimeout,
     ref: (value) => ({ value }),
     onBeforeUnmount() {},
     useRoute: () => ({ params: { sessionId: "1" } }),
     useRouter: () => ({ replace: async () => {} }),
-    sessionsApi: { detail: async () => ({ id: 1 }) },
+    sessionsApi: { detail: async () => { sessionReads += 1; return sessionLoader(); } },
     messagesApi: {
       stream(sessionId, payload, handlers, signal) {
         const pending = deferred();
         requests.push({ sessionId, payload, handlers, signal, pending });
         return pending.promise;
       },
-      async list() { historyReads += 1; return []; },
+      async list() { historyReads += 1; return historyLoader(); },
     },
     ElMessage: {
       success: (message) => notifications.push(["success", message]),
@@ -44,8 +47,14 @@ function createChat() {
     logger: { info() {} },
     formatDateTime: (value) => value,
   });
-  vm.runInContext(`${script}\nglobalThis.chat = { sendMessage, abortStream, draft, messages, streaming, inlineError };`, context);
-  return { ...context.chat, requests, notifications, errors, historyReads: () => historyReads };
+  vm.runInContext(`${script}\nglobalThis.chat = { sendMessage, abortStream, loadSession, reloadSession, draft, messages, streaming, inlineError };`, context);
+  return {
+    ...context.chat, requests, notifications, errors,
+    historyReads: () => historyReads,
+    sessionReads: () => sessionReads,
+    setSessionLoader(loader) { sessionLoader = loader; },
+    setHistoryLoader(loader) { historyLoader = loader; },
+  };
 }
 
 test("a stream without a real end never reports success or reloads history", async () => {
@@ -156,4 +165,58 @@ test("callbacks from a stopped request cannot change the next request", async ()
   await second;
   assert.equal(chat.messages.value[1].content, "first partial");
   assert.equal(chat.messages.value[3].content, "second partial");
+});
+
+test("refresh cannot replace active stream placeholders and works again after stopping", async () => {
+  const chat = createChat();
+  chat.draft.value = "question";
+  const sending = chat.sendMessage();
+  const request = chat.requests[0];
+  request.handlers.start({ type: "start", userMessageId: 1 });
+  request.handlers.content({ type: "content", delta: "partial" });
+  await chat.reloadSession();
+  await chat.loadSession();
+  try {
+    assert.equal(chat.historyReads(), 0);
+    assert.equal(chat.sessionReads(), 0);
+    assert.equal(chat.messages.value.length, 2);
+  } finally {
+    chat.abortStream();
+    request.pending.reject(Object.assign(new Error("stopped"), { name: "AbortError" }));
+    await sending;
+  }
+  chat.setHistoryLoader(async () => [{ id: 1, role: "USER", content: "question" }]);
+  await chat.reloadSession();
+  assert.equal(chat.historyReads(), 1);
+  assert.equal(chat.messages.value.length, 1);
+});
+
+test("refresh remains available after a stream failure", async () => {
+  const chat = createChat();
+  chat.draft.value = "question";
+  const sending = chat.sendMessage();
+  chat.requests[0].pending.reject(new Error("generation failed"));
+  await sending;
+  await chat.reloadSession();
+  assert.equal(chat.historyReads(), 1);
+  assert.equal(chat.sessionReads(), 1);
+});
+
+test("refresh requests do not overlap and submit waits for history refresh", async () => {
+  const chat = createChat();
+  const pendingHistory = deferred();
+  chat.setHistoryLoader(() => pendingHistory.promise);
+  const refreshing = chat.reloadSession();
+  const repeated = chat.reloadSession();
+  chat.draft.value = "question";
+  const sending = chat.sendMessage();
+  try {
+    assert.equal(chat.historyReads(), 1);
+    assert.equal(chat.sessionReads(), 1);
+    assert.equal(chat.requests.length, 0);
+  } finally {
+    chat.requests.forEach(({ pending }) => pending.reject(new Error("test cleanup")));
+    pendingHistory.resolve([]);
+    await Promise.allSettled([refreshing, repeated, sending]);
+  }
 });

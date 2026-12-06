@@ -6,7 +6,7 @@
   >
     <template #header-actions>
       <div class="toolbar">
-        <el-button @click="reloadSession" :loading="loading">刷新会话</el-button>
+        <el-button @click="reloadSession" :loading="loading" :disabled="streaming">刷新会话</el-button>
         <RouterLink to="/sessions">
           <el-button>返回会话列表</el-button>
         </RouterLink>
@@ -189,6 +189,7 @@ function patchMessage(localKey, updater) {
 }
 
 async function loadSession() {
+  if (streaming.value || loading.value) return;
   if (!Number.isInteger(sessionId) || sessionId <= 0) {
     inlineError.value = "当前会话地址无效，已返回会话列表。";
     await router.replace({ name: "sessions" });
@@ -212,6 +213,7 @@ async function loadSession() {
 }
 
 async function reloadSession() {
+  if (streaming.value || loading.value) return;
   await loadSession();
 }
 
@@ -249,7 +251,7 @@ function scheduleAssistantContent(stream, delta) {
 }
 
 async function sendMessage() {
-  if (activeStream) return;
+  if (activeStream || loading.value) return;
   inlineError.value = "";
 
   const currentDraft = draft.value.trim();
