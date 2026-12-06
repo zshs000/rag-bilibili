@@ -5,7 +5,6 @@ import com.example.ragbilibili.dto.request.RegisterRequest;
 import com.example.ragbilibili.dto.response.UserResponse;
 import com.example.ragbilibili.auth.AuthSessionManager;
 import com.example.ragbilibili.service.UserService;
-import com.example.ragbilibili.util.RateLimiter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,9 +13,9 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-import java.lang.reflect.Field;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -29,6 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @WebMvcTest(AuthController.class)
 class AuthControllerSecurityTest {
+    private static final AtomicInteger NEXT_CLIENT = new AtomicInteger();
+    private String clientIp;
 
     @Autowired
     private MockMvc mockMvc;
@@ -43,15 +44,15 @@ class AuthControllerSecurityTest {
     private AuthSessionManager authSessionManager;
 
     @BeforeEach
-    void clearRateLimitBuckets() throws Exception {
-        clearBuckets("REGISTER_BUCKETS");
-        clearBuckets("LOGIN_BUCKETS");
+    void useDistinctClientAddress() {
+        clientIp = "2001:db8::" + Integer.toHexString(NEXT_CLIENT.incrementAndGet());
     }
 
-    private void clearBuckets(String fieldName) throws Exception {
-        Field field = RateLimiter.class.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        ((ConcurrentHashMap<?, ?>) field.get(null)).clear();
+    private MockHttpServletRequestBuilder clientPost(String path) {
+        return post(path).with(request -> {
+            request.setRemoteAddr(clientIp);
+            return request;
+        });
     }
 
     @Test
@@ -67,13 +68,13 @@ class AuthControllerSecurityTest {
         String body = objectMapper.writeValueAsString(request);
 
         for (int i = 0; i < 3; i++) {
-            mockMvc.perform(post("/api/auth/register")
+            mockMvc.perform(clientPost("/api/auth/register")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(body))
                     .andExpect(jsonPath("$.code").value(200));
         }
 
-        mockMvc.perform(post("/api/auth/register")
+        mockMvc.perform(clientPost("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -95,13 +96,13 @@ class AuthControllerSecurityTest {
         String body = objectMapper.writeValueAsString(request);
 
         for (int i = 0; i < 5; i++) {
-            mockMvc.perform(post("/api/auth/login")
+            mockMvc.perform(clientPost("/api/auth/login")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(body))
                     .andExpect(jsonPath("$.code").value(200));
         }
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(clientPost("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -115,7 +116,7 @@ class AuthControllerSecurityTest {
         request.setUsername("bad user!");
         request.setPassword("password123");
 
-        mockMvc.perform(post("/api/auth/register")
+        mockMvc.perform(clientPost("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
@@ -129,7 +130,7 @@ class AuthControllerSecurityTest {
         request.setUsername("ab");
         request.setPassword("password123");
 
-        mockMvc.perform(post("/api/auth/register")
+        mockMvc.perform(clientPost("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
@@ -148,11 +149,28 @@ class AuthControllerSecurityTest {
         request.setUsername("testuser");
         request.setPassword("password123");
 
-        mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(clientPost("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.token").value("mocked.satoken.token"));
+    }
+
+    @Test
+    void changingForwardedHeadersCannotBypassLoginLimitWithoutTrustedProxy() throws Exception {
+        UserResponse response = new UserResponse();
+        response.setId(1L);
+        response.setUsername("testuser");
+        when(userService.login(any())).thenReturn(response);
+
+        for (int i = 1; i <= 6; i++) {
+            mockMvc.perform(clientPost("/api/auth/login")
+                            .header("X-Forwarded-For", "198.51.100." + i)
+                            .header("X-Real-IP", "203.0.113." + i)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"username\":\"testuser\",\"password\":\"password123\"}"))
+                    .andExpect(jsonPath("$.code").value(i <= 5 ? 200 : 1006));
+        }
     }
 }

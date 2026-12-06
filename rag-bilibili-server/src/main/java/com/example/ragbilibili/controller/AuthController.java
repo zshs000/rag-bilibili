@@ -8,6 +8,7 @@ import com.example.ragbilibili.dto.response.UserResponse;
 import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.exception.ErrorCode;
 import com.example.ragbilibili.service.UserService;
+import com.example.ragbilibili.util.ClientIpResolver;
 import com.example.ragbilibili.util.RateLimiter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,6 +32,13 @@ public class AuthController {
     @Value("${register.enabled:true}")
     private boolean registerEnabled;
 
+    private ClientIpResolver clientIpResolver = new ClientIpResolver("");
+
+    @Value("${auth.trusted-proxies:}")
+    void configureTrustedProxies(String trustedProxies) {
+        clientIpResolver = new ClientIpResolver(trustedProxies);
+    }
+
     @PostMapping("/register")
     public Result<UserResponse> register(
             @Valid @RequestBody RegisterRequest request,
@@ -38,7 +46,7 @@ public class AuthController {
         if (!registerEnabled) {
             throw new BusinessException(ErrorCode.REGISTER_DISABLED);
         }
-        String ip = getClientIp(httpRequest);
+        String ip = clientIpResolver.resolve(httpRequest);
         if (!RateLimiter.allowRegister(ip)) {
             throw new BusinessException(ErrorCode.RATE_LIMIT_EXCEEDED);
         }
@@ -49,7 +57,7 @@ public class AuthController {
     public Result<UserResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest httpRequest) {
-        String ip = getClientIp(httpRequest);
+        String ip = clientIpResolver.resolve(httpRequest);
         if (!RateLimiter.allowLogin(ip)) {
             throw new BusinessException(ErrorCode.RATE_LIMIT_EXCEEDED);
         }
@@ -71,18 +79,4 @@ public class AuthController {
         return Result.success(userService.getCurrentUser(userId));
     }
 
-    /**
-     * 获取客户端真实 IP（兼容反向代理）
-     */
-    private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.split(",")[0].trim();
-        }
-        ip = request.getHeader("X-Real-IP");
-        if (ip != null && !ip.isBlank() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip;
-        }
-        return request.getRemoteAddr();
-    }
 }
