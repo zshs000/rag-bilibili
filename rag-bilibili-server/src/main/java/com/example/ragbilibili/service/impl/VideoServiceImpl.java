@@ -76,15 +76,30 @@ public class VideoServiceImpl implements VideoService {
 
     @Override
     public VideoResponse importVideo(ImportVideoRequest request, Long userId) {
+        return importVideo(request, userId, null);
+    }
+
+    @Override
+    public VideoResponse importBatchVideo(ImportVideoRequest request, Long userId, Long itemId) {
+        return importVideo(request, userId, itemId);
+    }
+
+    private VideoResponse importVideo(ImportVideoRequest request, Long userId, Long itemId) {
         String bvid = BVIDParser.parse(request.getBvidOrUrl());
         DashVectorStore dashVectorStore = ragDependencyProvider.requireVectorStore();
+        Video existing = videoMapper.selectByUserIdAndBvid(userId, bvid);
+        if (existing != null && !VideoStatus.FAILED.getCode().equals(existing.getStatus())) {
+            throw new BusinessException(ErrorCode.VIDEO_ALREADY_EXISTS);
+        }
         Video video = null;
         PreparedVideoImportData prepared = null;
         boolean vectorWritten = false;
 
         try {
             prepared = prepareImportData(request, userId, bvid);
-            video = videoImportTxService.createImportingVideo(prepared, userId);
+            video = itemId == null
+                    ? videoImportTxService.createImportingVideo(prepared, userId)
+                    : videoImportTxService.createImportingVideo(prepared, userId, itemId);
 
             dashVectorStore.add(prepared.getIndexedDocuments());
             vectorWritten = true;

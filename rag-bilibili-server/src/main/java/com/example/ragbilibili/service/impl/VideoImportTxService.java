@@ -7,6 +7,7 @@ import com.example.ragbilibili.enums.VideoStatus;
 import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.exception.ErrorCode;
 import com.example.ragbilibili.mapper.ChunkMapper;
+import com.example.ragbilibili.mapper.VideoImportItemMapper;
 import com.example.ragbilibili.mapper.VectorMappingMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,9 +33,17 @@ public class VideoImportTxService {
     @Autowired
     private VectorMappingMapper vectorMappingMapper;
 
+    @Autowired
+    private VideoImportItemMapper itemMapper;
+
     @Transactional
     public Video createImportingVideo(PreparedVideoImportData prepared, Long userId) {
-        Video existingVideo = videoMapper.selectByUserIdAndBvid(userId, prepared.getBvid());
+        return createImportingVideo(prepared, userId, null);
+    }
+
+    @Transactional
+    public Video createImportingVideo(PreparedVideoImportData prepared, Long userId, Long itemId) {
+        Video existingVideo = videoMapper.selectByUserIdAndBvidForUpdate(userId, prepared.getBvid());
         if (existingVideo != null) {
             if (VideoStatus.FAILED.getCode().equals(existingVideo.getStatus())) {
                 existingVideo.setTitle(prepared.getTitle());
@@ -43,6 +52,7 @@ public class VideoImportTxService {
                 existingVideo.setFailReason(null);
                 existingVideo.setImportTime(LocalDateTime.now());
                 videoMapper.update(existingVideo);
+                bindItem(itemId, userId, prepared.getBvid(), existingVideo.getId());
                 return existingVideo;
             }
             throw new BusinessException(ErrorCode.VIDEO_ALREADY_EXISTS);
@@ -56,7 +66,14 @@ public class VideoImportTxService {
         video.setStatus(VideoStatus.IMPORTING.getCode());
         video.setImportTime(LocalDateTime.now());
         videoMapper.insert(video);
+        bindItem(itemId, userId, prepared.getBvid(), video.getId());
         return video;
+    }
+
+    private void bindItem(Long itemId, Long userId, String bvid, Long videoId) {
+        if (itemId != null && itemMapper.bindRunningVideo(itemId, userId, bvid, videoId) != 1) {
+            throw new BusinessException(ErrorCode.VIDEO_IMPORT_FAILED);
+        }
     }
 
     @Transactional

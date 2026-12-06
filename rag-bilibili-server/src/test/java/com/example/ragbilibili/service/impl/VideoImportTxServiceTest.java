@@ -5,6 +5,8 @@ import com.example.ragbilibili.entity.Video;
 import com.example.ragbilibili.mapper.ChunkMapper;
 import com.example.ragbilibili.mapper.VectorMappingMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
+import com.example.ragbilibili.mapper.VideoImportItemMapper;
+import com.example.ragbilibili.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -17,7 +19,10 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -26,6 +31,7 @@ class VideoImportTxServiceTest {
     @Mock private VideoMapper videoMapper;
     @Mock private ChunkMapper chunkMapper;
     @Mock private VectorMappingMapper vectorMappingMapper;
+    @Mock private VideoImportItemMapper itemMapper;
     @InjectMocks private VideoImportTxService service;
 
     @Test
@@ -57,7 +63,7 @@ class VideoImportTxServiceTest {
         Video failed = new Video();
         failed.setId(100L);
         failed.setStatus("FAILED");
-        when(videoMapper.selectByUserIdAndBvid(1L, "BV1Test"))
+        when(videoMapper.selectByUserIdAndBvidForUpdate(1L, "BV1Test"))
                 .thenReturn(failed);
         PreparedVideoImportData prepared = new PreparedVideoImportData(
                 "BV1Test", "新标题", "新简介", List.of(), List.of(), List.of());
@@ -68,5 +74,49 @@ class VideoImportTxServiceTest {
         assertEquals("IMPORTING", result.getStatus());
         assertEquals("新标题", result.getTitle());
         verify(videoMapper).update(any(Video.class));
+    }
+
+    @Test
+    void bindsNewVideoToOwnedRunningItemInCreationTransaction() {
+        doAnswer(invocation -> {
+            Video video = invocation.getArgument(0);
+            video.setId(100L);
+            return 1;
+        }).when(videoMapper).insert(any(Video.class));
+        when(itemMapper.bindRunningVideo(101L, 1L, "BV1Test", 100L)).thenReturn(1);
+
+        Video video = service.createImportingVideo(prepared(), 1L, 101L);
+
+        assertEquals(100L, video.getId());
+        verify(itemMapper).bindRunningVideo(101L, 1L, "BV1Test", 100L);
+    }
+
+    @Test
+    void abortsWhenItemCannotBeBoundToVideo() {
+        doAnswer(invocation -> {
+            Video video = invocation.getArgument(0);
+            video.setId(100L);
+            return 1;
+        }).when(videoMapper).insert(any(Video.class));
+
+        assertThrows(BusinessException.class,
+                () -> service.createImportingVideo(prepared(), 1L, 101L));
+    }
+
+    @Test
+    void locksAndRejectsVideoThatIsStillImporting() {
+        Video importing = new Video();
+        importing.setStatus("IMPORTING");
+        when(videoMapper.selectByUserIdAndBvidForUpdate(1L, "BV1Test")).thenReturn(importing);
+
+        assertThrows(BusinessException.class,
+                () -> service.createImportingVideo(prepared(), 1L, 101L));
+
+        verify(itemMapper, never()).bindRunningVideo(any(), any(), any(), any());
+        verify(videoMapper, never()).update(any());
+    }
+
+    private PreparedVideoImportData prepared() {
+        return new PreparedVideoImportData("BV1Test", "标题", "简介", List.of(), List.of(), List.of());
     }
 }

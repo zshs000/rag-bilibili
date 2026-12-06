@@ -21,6 +21,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.inOrder;
 
 @ExtendWith(MockitoExtension.class)
 class VideoImportBatchTxServiceTest {
@@ -108,5 +109,82 @@ class VideoImportBatchTxServiceTest {
         service.markFailed(101L, "临时失败", 10L);
 
         verify(batchMapper, never()).clearCredentials(10L);
+    }
+
+    @Test
+    void queuesFailedVideoAgainInNewBatch() {
+        doAnswer(invocation -> {
+            VideoImportBatch batch = invocation.getArgument(0);
+            batch.setId(10L);
+            return 1;
+        }).when(batchMapper).insert(any(VideoImportBatch.class));
+        Video failed = new Video();
+        failed.setStatus("FAILED");
+        when(videoMapper.selectByUserIdAndBvid(7L, "BV1xx411c7mD")).thenReturn(failed);
+        when(itemMapper.insertQueuedIfAbsent(any(VideoImportItem.class))).thenReturn(1);
+
+        service.createBatch(7L, List.of("BV1xx411c7mD"), "ciphertext");
+
+        ArgumentCaptor<VideoImportItem> captor = ArgumentCaptor.forClass(VideoImportItem.class);
+        verify(itemMapper).insertQueuedIfAbsent(captor.capture());
+        assertThat(captor.getValue().getStatus()).isEqualTo("QUEUED");
+        verify(batchMapper, never()).clearCredentials(10L);
+    }
+
+    @Test
+    void recoversSuccessfulAndInterruptedImportsBeforeRefreshingAffectedBatches() {
+        when(itemMapper.selectRunningBatchIds()).thenReturn(List.of(10L, 11L));
+        VideoImportBatch completed = new VideoImportBatch();
+        completed.setStatus("COMPLETED");
+        VideoImportBatch running = new VideoImportBatch();
+        running.setStatus("RUNNING");
+        when(batchMapper.selectById(10L)).thenReturn(completed);
+        when(batchMapper.selectById(11L)).thenReturn(running);
+
+        service.recoverInterruptedItems();
+
+        var order = inOrder(itemMapper, videoMapper, batchMapper);
+        order.verify(itemMapper).backfillRunningVideoIds();
+        order.verify(itemMapper).completeRunningWithSuccessfulVideo(any());
+        order.verify(videoMapper).markInterruptedImportsFailed("服务重启中断导入，请重试");
+        order.verify(itemMapper).resetRunningToQueued();
+        order.verify(batchMapper).refreshSummary(10L);
+        verify(batchMapper).refreshSummary(11L);
+        verify(batchMapper).clearCredentials(10L);
+        verify(batchMapper, never()).clearCredentials(11L);
+        verify(batchMapper, never()).refreshRunningSummaries();
+    }
+
+    @Test
+    void completesRunningItemWithAlreadySuccessfulVideo() {
+        VideoImportItem item = new VideoImportItem();
+        item.setId(101L);
+        item.setBatchId(10L);
+        item.setUserId(7L);
+        item.setBvid("BV1xx411c7mD");
+        Video successful = new Video();
+        successful.setId(99L);
+        successful.setStatus("SUCCESS");
+        when(videoMapper.selectByUserIdAndBvid(7L, item.getBvid())).thenReturn(successful);
+
+        assertThat(service.completeIfAlreadyImported(item)).isTrue();
+
+        verify(itemMapper).markSucceeded(org.mockito.ArgumentMatchers.eq(101L),
+                org.mockito.ArgumentMatchers.eq(99L), any());
+        verify(batchMapper).refreshSummary(10L);
+    }
+
+    @Test
+    void doesNotCompleteItemWithImportStillInProgress() {
+        VideoImportItem item = new VideoImportItem();
+        item.setUserId(7L);
+        item.setBvid("BV1xx411c7mD");
+        Video importing = new Video();
+        importing.setStatus("IMPORTING");
+        when(videoMapper.selectByUserIdAndBvid(7L, item.getBvid())).thenReturn(importing);
+
+        assertThat(service.completeIfAlreadyImported(item)).isFalse();
+
+        verify(itemMapper, never()).markSucceeded(any(), any(), any());
     }
 }

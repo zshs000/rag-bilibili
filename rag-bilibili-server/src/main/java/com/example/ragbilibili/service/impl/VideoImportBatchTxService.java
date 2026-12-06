@@ -2,8 +2,10 @@ package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.entity.VideoImportBatch;
 import com.example.ragbilibili.entity.VideoImportItem;
+import com.example.ragbilibili.entity.Video;
 import com.example.ragbilibili.enums.VideoImportBatchStatus;
 import com.example.ragbilibili.enums.VideoImportItemStatus;
+import com.example.ragbilibili.enums.VideoStatus;
 import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
@@ -50,18 +52,22 @@ public class VideoImportBatchTxService {
                 item.setBvid(bvid);
                 if (!seenBvids.add(bvid)) {
                     skip(item, "批次内重复");
-                } else if (videoMapper.selectByUserIdAndBvid(userId, bvid) != null) {
-                    skip(item, "视频已导入");
-                } else if (itemMapper.selectActiveByUserIdAndBvid(userId, bvid) != null) {
-                    skip(item, "视频正在导入");
                 } else {
-                    item.setStatus(VideoImportItemStatus.QUEUED.name());
-                    if (itemMapper.insertQueuedIfAbsent(item) == 1) {
-                        hasQueuedItem = true;
-                        continue;
+                    Video existing = videoMapper.selectByUserIdAndBvid(userId, bvid);
+                    if (existing != null && !VideoStatus.FAILED.getCode().equals(existing.getStatus())) {
+                        skip(item, VideoStatus.IMPORTING.getCode().equals(existing.getStatus())
+                                ? "视频正在导入" : "视频已导入");
+                    } else if (itemMapper.selectActiveByUserIdAndBvid(userId, bvid) != null) {
+                        skip(item, "视频正在导入");
+                    } else {
+                        item.setStatus(VideoImportItemStatus.QUEUED.name());
+                        if (itemMapper.insertQueuedIfAbsent(item) == 1) {
+                            hasQueuedItem = true;
+                            continue;
+                        }
+                        item.setId(null);
+                        skip(item, "视频正在导入");
                     }
-                    item.setId(null);
-                    skip(item, "视频正在导入");
                 }
             } catch (BusinessException e) {
                 item.setStatus(VideoImportItemStatus.FAILED.name());
@@ -120,9 +126,24 @@ public class VideoImportBatchTxService {
 
     @Transactional
     public void recoverInterruptedItems() {
-        if (itemMapper.resetRunningToQueued() > 0) {
-            batchMapper.refreshRunningSummaries();
+        List<Long> affectedBatchIds = itemMapper.selectRunningBatchIds();
+        itemMapper.backfillRunningVideoIds();
+        itemMapper.completeRunningWithSuccessfulVideo(LocalDateTime.now());
+        videoMapper.markInterruptedImportsFailed("服务重启中断导入，请重试");
+        itemMapper.resetRunningToQueued();
+        for (Long batchId : affectedBatchIds) {
+            refreshAndClearCompleted(batchId);
         }
+    }
+
+    @Transactional
+    public boolean completeIfAlreadyImported(VideoImportItem item) {
+        Video video = videoMapper.selectByUserIdAndBvid(item.getUserId(), item.getBvid());
+        if (video == null || !VideoStatus.SUCCESS.getCode().equals(video.getStatus())) {
+            return false;
+        }
+        markSucceeded(item.getId(), video.getId(), item.getBatchId());
+        return true;
     }
 
     public boolean hasQueuedItems() {

@@ -121,6 +121,42 @@ class VideoServiceImplTest {
     }
 
     @Test
+    void importVideoShouldRejectDuplicateBeforeReadingSubtitles() {
+        Video successful = importingVideo();
+        successful.setStatus(VideoStatus.SUCCESS.getCode());
+        when(videoMapper.selectByUserIdAndBvid(1L, "BV1KMwgeKECx")).thenReturn(successful);
+
+        try (MockedConstruction<BilibiliDocumentReader> readers = mockConstruction(BilibiliDocumentReader.class)) {
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> videoService.importVideo(buildRequest(), 1L));
+
+            assertEquals(ErrorCode.VIDEO_ALREADY_EXISTS.getCode(), exception.getCode());
+            assertEquals(0, readers.constructed().size());
+            verify(dashVectorStore, never()).add(any());
+        }
+    }
+
+    @Test
+    void importBatchVideoShouldPassItemToVideoCreationTransaction() {
+        BilibiliVideoSubtitles subtitles = subtitles();
+        stubChunking(subtitles);
+        Video failed = importingVideo();
+        failed.setStatus(VideoStatus.FAILED.getCode());
+        when(videoMapper.selectByUserIdAndBvid(1L, "BV1KMwgeKECx")).thenReturn(failed);
+        Video importing = importingVideo();
+        when(videoImportTxService.createImportingVideo(any(), eq(1L), eq(101L))).thenReturn(importing);
+
+        try (MockedConstruction<BilibiliDocumentReader> ignored = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenReturn(List.of(subtitles)))) {
+            videoService.importBatchVideo(buildRequest(), 1L, 101L);
+
+            verify(videoImportTxService).createImportingVideo(any(), eq(1L), eq(101L));
+            verify(videoImportTxService, never()).createImportingVideo(any(), any());
+        }
+    }
+
+    @Test
     void importVideoShouldRejectBeforeCreatingDataWhenRagIsUnavailable() {
         when(ragDependencyProvider.requireVectorStore())
                 .thenThrow(new BusinessException(ErrorCode.RAG_UNAVAILABLE));

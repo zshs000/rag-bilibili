@@ -21,6 +21,10 @@ public interface VideoMapper {
      */
     Video selectByUserIdAndBvid(@Param("userId") Long userId, @Param("bvid") String bvid);
 
+    Video selectByUserIdAndBvidForUpdate(@Param("userId") Long userId, @Param("bvid") String bvid);
+
+    int markInterruptedImportsFailed(@Param("failReason") String failReason);
+
     /**
      * 根据用户ID查询视频列表
      */

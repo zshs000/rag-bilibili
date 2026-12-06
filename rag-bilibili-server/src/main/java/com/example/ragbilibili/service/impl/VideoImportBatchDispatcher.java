@@ -5,6 +5,7 @@ import com.example.ragbilibili.dto.response.VideoResponse;
 import com.example.ragbilibili.entity.VideoImportBatch;
 import com.example.ragbilibili.entity.VideoImportItem;
 import com.example.ragbilibili.exception.BusinessException;
+import com.example.ragbilibili.exception.ErrorCode;
 import com.example.ragbilibili.service.BatchCredentialCipher;
 import com.example.ragbilibili.service.BatchImportCredentials;
 import com.example.ragbilibili.service.VideoImportBatchScheduler;
@@ -33,6 +34,7 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
     private final BatchCredentialCipher credentialCipher;
     private final TaskExecutor batchImportExecutor;
     private final AtomicBoolean draining = new AtomicBoolean(false);
+    private volatile boolean recoveryComplete;
 
     public VideoImportBatchDispatcher(VideoImportBatchTxService txService,
                                       VideoService videoService,
@@ -46,6 +48,9 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
 
     @Override
     public void dispatch() {
+        if (!recoveryComplete) {
+            return;
+        }
         if (!draining.compareAndSet(false, true)) {
             return;
         }
@@ -67,12 +72,13 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
     @EventListener(ApplicationReadyEvent.class)
     public void recoverAndDispatch() {
         txService.recoverInterruptedItems();
+        recoveryComplete = true;
         dispatch();
     }
 
     @Scheduled(fixedDelay = 5000)
     public void compensateMissedNotification() {
-        if (txService.hasQueuedItems()) {
+        if (recoveryComplete && txService.hasQueuedItems()) {
             dispatch();
         }
     }
@@ -96,6 +102,9 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
 
     private void process(VideoImportItem item) {
         try {
+            if (txService.completeIfAlreadyImported(item)) {
+                return;
+            }
             VideoImportBatch batch = txService.loadBatch(item.getBatchId());
             if (batch == null || batch.getCredentialsCiphertext() == null) {
                 throw new IllegalStateException("batch credentials unavailable");
@@ -106,9 +115,13 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
             request.setSessdata(credentials.sessdata());
             request.setBiliJct(credentials.biliJct());
             request.setBuvid3(credentials.buvid3());
-            VideoResponse response = videoService.importVideo(request, item.getUserId());
+            VideoResponse response = videoService.importBatchVideo(request, item.getUserId(), item.getId());
             txService.markSucceeded(item.getId(), response == null ? null : response.getId(), item.getBatchId());
         } catch (BusinessException e) {
+            if (ErrorCode.VIDEO_ALREADY_EXISTS.getCode().equals(e.getCode())
+                    && txService.completeIfAlreadyImported(item)) {
+                return;
+            }
             txService.markFailed(item.getId(), truncate(e.getMessage()), item.getBatchId());
         } catch (Exception e) {
             log.error("批量导入明细执行失败: batchId={}, itemId={}, exceptionType={}",

@@ -14,6 +14,11 @@ public interface VideoService {
     VideoResponse importVideo(ImportVideoRequest request, Long userId);
 
     /**
+     * 导入批次明细，并在视频创建事务中记录明细关联。
+     */
+    VideoResponse importBatchVideo(ImportVideoRequest request, Long userId, Long itemId);
+
+    /**
      * 获取用户视频列表
      */
     List<VideoResponse> listVideos(Long userId);

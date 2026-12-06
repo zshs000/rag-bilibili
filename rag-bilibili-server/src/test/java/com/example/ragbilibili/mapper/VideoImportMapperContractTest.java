@@ -1,5 +1,10 @@
 package com.example.ragbilibili.mapper;
 
+import com.example.ragbilibili.entity.Video;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.io.Resources;
+import org.apache.ibatis.mapping.ParameterMapping;
+import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -41,5 +46,21 @@ class VideoImportMapperContractTest {
         assertThat(itemXml).contains("AND active_item.id IS NULL");
         assertThat(itemXml).contains("SET status = 'QUEUED', start_time = NULL");
         assertThat(itemXml).contains("INSERT IGNORE INTO video_import_item");
+    }
+
+    @Test
+    void videoUpdatePersistsImportTimeChangedByRetry() throws IOException {
+        Configuration configuration = new Configuration();
+        String resource = "mapper/VideoMapper.xml";
+        try (var stream = Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(stream, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+
+        var sql = configuration.getMappedStatement(VideoMapper.class.getName() + ".update")
+                .getBoundSql(new Video());
+
+        assertThat(sql.getSql().replaceAll("\\s+", " ")).contains("import_time = ?");
+        assertThat(sql.getParameterMappings()).extracting(ParameterMapping::getProperty)
+                .contains("importTime");
     }
 }

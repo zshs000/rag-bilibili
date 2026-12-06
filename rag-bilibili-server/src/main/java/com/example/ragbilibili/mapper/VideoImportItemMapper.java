@@ -21,6 +21,9 @@ public interface VideoImportItemMapper {
 
     int claim(@Param("id") Long id, @Param("startTime") LocalDateTime startTime);
 
+    int bindRunningVideo(@Param("id") Long id, @Param("userId") Long userId,
+                         @Param("bvid") String bvid, @Param("videoId") Long videoId);
+
     VideoImportItem selectActiveByUserIdAndBvid(@Param("userId") Long userId, @Param("bvid") String bvid);
 
     int markSucceeded(@Param("id") Long id, @Param("videoId") Long videoId,
@@ -32,4 +35,10 @@ public interface VideoImportItemMapper {
     int resetFailedByBatchId(@Param("batchId") Long batchId);
 
     int resetRunningToQueued();
+
+    List<Long> selectRunningBatchIds();
+
+    int backfillRunningVideoIds();
+
+    int completeRunningWithSuccessfulVideo(@Param("finishTime") LocalDateTime finishTime);
 }

@@ -55,6 +55,11 @@
         WHERE id = #{id} AND status = 'QUEUED'
     </update>
 
+    <update id="bindRunningVideo">
+        UPDATE video_import_item SET video_id = #{videoId}
+        WHERE id = #{id} AND user_id = #{userId} AND bvid = #{bvid} AND status = 'RUNNING'
+    </update>
+
     <select id="selectActiveByUserIdAndBvid" resultMap="BaseResultMap">
         SELECT <include refid="columns"/> FROM video_import_item
         WHERE user_id = #{userId} AND bvid = #{bvid} AND status IN ('QUEUED', 'RUNNING')
@@ -91,5 +96,23 @@
         UPDATE video_import_item
         SET status = 'QUEUED', start_time = NULL
         WHERE status = 'RUNNING'
+    </update>
+
+    <select id="selectRunningBatchIds" resultType="long">
+        SELECT DISTINCT batch_id FROM video_import_item WHERE status = 'RUNNING'
+    </select>
+
+    <update id="backfillRunningVideoIds">
+        UPDATE video_import_item i
+        JOIN video v ON v.user_id = i.user_id AND v.bvid = i.bvid
+        SET i.video_id = v.id
+        WHERE i.status = 'RUNNING' AND i.video_id IS NULL
+    </update>
+
+    <update id="completeRunningWithSuccessfulVideo">
+        UPDATE video_import_item i
+        JOIN video v ON v.id = i.video_id AND v.user_id = i.user_id AND v.bvid = i.bvid
+        SET i.status = 'SUCCEEDED', i.fail_reason = NULL, i.finish_time = #{finishTime}
+        WHERE i.status = 'RUNNING' AND v.status = 'SUCCESS'
     </update>
 </mapper>
