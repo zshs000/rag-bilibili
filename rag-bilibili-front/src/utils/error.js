@@ -8,12 +8,14 @@ export function normalizeError(error) {
   }
 
   const payload = error?.response?.data;
-  const code = payload?.code ?? error?.response?.status ?? ERROR_CODES.SYSTEM_ERROR;
+  const responseCode = payload?.code ?? error?.response?.status;
+  const code = responseCode ?? ERROR_CODES.SYSTEM_ERROR;
 
   return {
     normalized: true,
     code,
-    message: payload?.message || ERROR_MESSAGES[code] || error?.message || "系统错误，请稍后重试。",
+    message: payload?.message || (responseCode != null && ERROR_MESSAGES[responseCode])
+      || error?.message || ERROR_MESSAGES[code] || "系统错误，请稍后重试。",
     detail: payload || error,
   };
 }
