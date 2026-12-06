@@ -50,6 +50,6 @@ export const messagesApi = {
       throw normalized;
     }
 
-    return consumeSseStream(response, handlers);
+    return consumeSseStream(response, handlers, signal);
   },
 };

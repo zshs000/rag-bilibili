@@ -3,7 +3,6 @@ package com.example.ragbilibili.service.impl;
 import com.example.ragbilibili.vectorstore.dashvector.DashVectorStore;
 import com.example.ragbilibili.dto.sse.SseContentEvent;
 import com.example.ragbilibili.dto.sse.SseEndEvent;
-import com.example.ragbilibili.dto.sse.SseErrorEvent;
 import com.example.ragbilibili.dto.sse.SseStartEvent;
 import com.example.ragbilibili.entity.Message;
 import com.example.ragbilibili.entity.MessageSource;
@@ -36,6 +35,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
@@ -97,18 +97,25 @@ public class ChatServiceImpl implements ChatService {
 
         // 3. 创建 SSE Emitter
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT);
+        ChatStreamLifecycle lifecycle = new ChatStreamLifecycle(emitter, objectMapper);
 
         // 4. 使用TaskExecutor异步处理
         taskExecutor.execute(() -> {
             try {
+                if (!lifecycle.isActive()) {
+                    return;
+                }
                 // 5. 发送start事件
                 SseStartEvent startEvent = new SseStartEvent(userMessage.getId());
-                emitter.send(SseEmitter.event()
-                        .name("start")
-                        .data(objectMapper.writeValueAsString(startEvent)));
+                if (!lifecycle.send("start", startEvent)) {
+                    return;
+                }
 
                 // 6. RAG 检索
                 List<Document> relevantDocs = retrieveRelevantDocuments(session, content, userId, dashVectorStore);
+                if (!lifecycle.isActive()) {
+                    return;
+                }
 
                 RetrievedSourceResolution sourceResolution = citationService.resolve(relevantDocs, userId);
                 List<RetrievedSourceCandidate> sourceCandidates = sourceResolution.candidates();
@@ -123,6 +130,9 @@ public class ChatServiceImpl implements ChatService {
 
                 // 9. 构建提示词
                 String systemPrompt = buildSystemPrompt(context);
+                if (!lifecycle.isActive()) {
+                    return;
+                }
 
                 // 10. 流式调用 LLM
                 ChatClient chatClient = chatClientBuilder.build();
@@ -137,74 +147,63 @@ public class ChatServiceImpl implements ChatService {
                 StringBuilder fullResponse = new StringBuilder();
 
                 // 12. 流式发送
-                responseFlux.subscribe(
-                        response -> {
-                            String chunk = response.getResult().getOutput().getText();
-                            if (chunk != null && !chunk.isEmpty()) {
-                                fullResponse.append(chunk);
-                                try {
-                                    SseContentEvent contentEvent = new SseContentEvent(chunk);
-                                    emitter.send(SseEmitter.event()
-                                            .name("content")
-                                            .data(objectMapper.writeValueAsString(contentEvent)));
-                                } catch (Exception e) {
-                                    log.error("SSE发送失败", e);
-                                    emitter.completeWithError(e);
-                                }
-                            }
-                        },
-                        error -> {
-                            log.error("LLM调用失败", error);
+                BaseSubscriber<ChatResponse> subscriber = new BaseSubscriber<>() {
+                    @Override
+                    protected void hookOnNext(ChatResponse response) {
+                        if (!lifecycle.isActive()) {
+                            return;
+                        }
+                        String chunk = response.getResult().getOutput().getText();
+                        if (chunk != null && !chunk.isEmpty()) {
+                            fullResponse.append(chunk);
                             try {
-                                SseErrorEvent errorEvent = new SseErrorEvent(
-                                        error.getMessage() != null ? error.getMessage() : "未知错误");
-                                emitter.send(SseEmitter.event()
-                                        .name("error")
-                                        .data(objectMapper.writeValueAsString(errorEvent)));
+                                lifecycle.send("content", new SseContentEvent(chunk));
                             } catch (Exception e) {
-                                log.error("发送错误事件失败", e);
-                            }
-                            emitter.completeWithError(error);
-                        },
-                        () -> {
-                            try {
-                                // 13. 保存助手消息及实际引用的来源快照
-                                List<MessageSource> citedSources = citationService.extractCitedSources(
-                                        fullResponse.toString(), sourceCandidates);
-                                Message assistantMessage = assistantMessageTxService.save(
-                                        sessionId, userId, fullResponse.toString(), citedSources);
-
-                                // 14. 发送end事件
-                                SseEndEvent endEvent = new SseEndEvent(
-                                        assistantMessage.getId(),
-                                        fullResponse.toString(),
-                                        citationService.toResponses(citedSources));
-                                emitter.send(SseEmitter.event()
-                                        .name("end")
-                                        .data(objectMapper.writeValueAsString(endEvent)));
-
-                                // 15. 完成 SSE
-                                emitter.complete();
-                                log.info("对话完成: sessionId={}, userId={}", sessionId, userId);
-                            } catch (Exception e) {
-                                log.error("发送end事件失败", e);
-                                emitter.completeWithError(e);
+                                log.error("SSE发送失败", e);
+                                lifecycle.fail(e);
                             }
                         }
-                );
+                    }
+
+                    @Override
+                    protected void hookOnError(Throwable error) {
+                        log.error("LLM调用失败", error);
+                        lifecycle.fail(error);
+                    }
+
+                    @Override
+                    protected void hookOnComplete() {
+                        if (!lifecycle.beginSave()) {
+                            return;
+                        }
+                        try {
+                            // 13. 保存助手消息及实际引用的来源快照
+                            List<MessageSource> citedSources = citationService.extractCitedSources(
+                                    fullResponse.toString(), sourceCandidates);
+                            Message assistantMessage = assistantMessageTxService.save(
+                                    sessionId, userId, fullResponse.toString(), citedSources);
+
+                            // 14. 提交成功后再构造并发送 end，传输失败不改变已保存的状态。
+                            lifecycle.saved(() -> new SseEndEvent(
+                                    assistantMessage.getId(),
+                                    fullResponse.toString(),
+                                    citationService.toResponses(citedSources)));
+                            log.info("对话完成: sessionId={}, userId={}", sessionId, userId);
+                        } catch (Exception e) {
+                            log.error("保存回答或发送end事件失败", e);
+                            lifecycle.fail(e);
+                        }
+                    }
+                };
+                // 先登记订阅，保证同步发布者在 subscribe 返回前发送失败时也能立即取消。
+                lifecycle.setSubscription(subscriber);
+                if (lifecycle.isActive()) {
+                    responseFlux.subscribe(subscriber);
+                }
 
             } catch (Exception e) {
                 log.error("对话处理失败: sessionId={}, userId={}", sessionId, userId, e);
-                try {
-                    SseErrorEvent errorEvent = new SseErrorEvent(
-                            e.getMessage() != null ? e.getMessage() : "处理失败");
-                    emitter.send(SseEmitter.event()
-                            .name("error")
-                            .data(objectMapper.writeValueAsString(errorEvent)));
-                } catch (Exception ex) {
-                    log.error("发送错误事件失败", ex);
-                }
-                emitter.completeWithError(e);
+                lifecycle.fail(e);
             }
         });
 

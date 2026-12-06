@@ -1,0 +1,374 @@
+package com.example.ragbilibili.service.impl;
+
+import com.example.ragbilibili.dto.response.MessageSourceResponse;
+import com.example.ragbilibili.entity.Message;
+import com.example.ragbilibili.entity.MessageSource;
+import com.example.ragbilibili.entity.Session;
+import com.example.ragbilibili.enums.SessionType;
+import com.example.ragbilibili.mapper.MessageMapper;
+import com.example.ragbilibili.mapper.SessionMapper;
+import com.example.ragbilibili.service.CitationService;
+import com.example.ragbilibili.service.RagDependencyProvider;
+import com.example.ragbilibili.service.RetrievedSourceResolution;
+import com.example.ragbilibili.vectorstore.dashvector.DashVectorStore;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class ChatServiceStreamLifecycleTest {
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private ChatServiceImpl service;
+    private MessageMapper messageMapper;
+    private DashVectorStore vectorStore;
+    private AssistantMessageTxService assistantMessageTxService;
+    private CitationService citationService;
+    private ChatClient chatClient;
+    private MockedConstruction<SseEmitter> emitterConstruction;
+    private final AtomicReference<Runnable> task = new AtomicReference<>();
+    private final AtomicReference<Runnable> timeout = new AtomicReference<>();
+    private final AtomicReference<Runnable> completion = new AtomicReference<>();
+    private final AtomicReference<Consumer<Throwable>> transportError = new AtomicReference<>();
+    private final List<String> events = new ArrayList<>();
+    private String failingEvent;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        service = new ChatServiceImpl();
+        SessionMapper sessionMapper = mock(SessionMapper.class);
+        messageMapper = mock(MessageMapper.class);
+        vectorStore = mock(DashVectorStore.class);
+        assistantMessageTxService = mock(AssistantMessageTxService.class);
+        citationService = mock(CitationService.class);
+        RagDependencyProvider dependencies = mock(RagDependencyProvider.class);
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
+        TaskExecutor executor = command -> task.set(command);
+        ReflectionTestUtils.setField(service, "sessionMapper", sessionMapper);
+        ReflectionTestUtils.setField(service, "messageMapper", messageMapper);
+        ReflectionTestUtils.setField(service, "ragDependencyProvider", dependencies);
+        ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
+        ReflectionTestUtils.setField(service, "citationService", citationService);
+        ReflectionTestUtils.setField(service, "assistantMessageTxService", assistantMessageTxService);
+        ReflectionTestUtils.setField(service, "taskExecutor", executor);
+        Session session = new Session();
+        session.setId(10L);
+        session.setUserId(7L);
+        session.setSessionType(SessionType.ALL_VIDEOS.getCode());
+        when(sessionMapper.selectById(10L)).thenReturn(session);
+        when(dependencies.requireVectorStore()).thenReturn(vectorStore);
+        when(dependencies.requireChatClientBuilder()).thenReturn(builder);
+        when(builder.build()).thenReturn(chatClient);
+        doAnswer(invocation -> {
+            invocation.<Message>getArgument(0).setId(100L);
+            return 1;
+        }).when(messageMapper).insert(any());
+        when(messageMapper.selectBySessionId(10L)).thenReturn(List.of());
+        when(vectorStore.similaritySearch(any(org.springframework.ai.vectorstore.SearchRequest.class)))
+                .thenReturn(List.of());
+        when(citationService.resolve(anyList(), eq(7L)))
+                .thenReturn(new RetrievedSourceResolution(List.of(), Set.of()));
+        when(citationService.buildContext(anyList(), any())).thenReturn("字幕上下文");
+        when(citationService.extractCitedSources(anyString(), anyList())).thenReturn(List.of());
+        Message assistant = new Message();
+        assistant.setId(101L);
+        when(assistantMessageTxService.save(eq(10L), eq(7L), anyString(), anyList()))
+                .thenReturn(assistant);
+        emitterConstruction = mockConstruction(SseEmitter.class, (emitter, context) -> {
+            doAnswer(call -> { timeout.set(call.getArgument(0)); return null; })
+                    .when(emitter).onTimeout(any());
+            doAnswer(call -> { completion.set(call.getArgument(0)); return null; })
+                    .when(emitter).onCompletion(any());
+            doAnswer(call -> { transportError.set(call.getArgument(0)); return null; })
+                    .when(emitter).onError(any());
+            doAnswer(call -> {
+                StringBuilder encoded = new StringBuilder();
+                call.<SseEmitter.SseEventBuilder>getArgument(0).build()
+                        .forEach(part -> encoded.append(part.getData()));
+                String event = encoded.toString();
+                if (failingEvent != null && event.startsWith("event:" + failingEvent + "\n")) {
+                    throw new IOException("连接已关闭");
+                }
+                events.add(event);
+                return null;
+            }).when(emitter).send(any(SseEmitter.SseEventBuilder.class));
+        });
+    }
+
+    @AfterEach
+    void tearDown() {
+        emitterConstruction.close();
+    }
+
+    @Test
+    void sendsEndOnlyAfterSavingAnswerAndItsSources() throws Exception {
+        MessageSource source = new MessageSource();
+        source.setCitationIndex(1);
+        MessageSourceResponse sourceResponse = new MessageSourceResponse();
+        sourceResponse.setIndex(1);
+        when(citationService.extractCitedSources("完整回答[1]", List.of())).thenReturn(List.of(source));
+        when(citationService.toResponses(List.of(source))).thenReturn(List.of(sourceResponse));
+        SseEmitter emitter = start(Flux.just(response("完整"), response("回答[1]")));
+
+        task.get().run();
+
+        verify(assistantMessageTxService).save(10L, 7L, "完整回答[1]", List.of(source));
+        assertThat(eventNames()).containsExactly("start", "content", "content", "end");
+        JsonNode end = eventPayload("end");
+        assertThat(end.path("assistantMessageId").asLong()).isEqualTo(101L);
+        assertThat(end.path("fullContent").asText()).isEqualTo("完整回答[1]");
+        assertThat(end.path("sources").get(0).path("index").asInt()).isEqualTo(1);
+        completion.get().run();
+        verify(emitter).complete();
+        verify(emitter, never()).completeWithError(any());
+    }
+
+    @Test
+    void timeoutCancelsModelAndDoesNotSavePartialAnswer() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Sinks.Many<ChatResponse> sink = Sinks.many().unicast().onBackpressureBuffer();
+        SseEmitter emitter = start(sink.asFlux().doOnCancel(() -> cancelled.set(true)));
+        task.get().run();
+        sink.tryEmitNext(response("部分回答"));
+
+        timeoutCallback().run();
+        timeoutCallback().run();
+        sink.tryEmitComplete();
+
+        assertThat(cancelled).isTrue();
+        assertThat(eventNames()).doesNotContain("end");
+        verifyNoInteractions(assistantMessageTxService);
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    @Test
+    void completionCallbackCancelsDisconnectedModel() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        start(Flux.<ChatResponse>never().doOnCancel(() -> cancelled.set(true)));
+        task.get().run();
+
+        assertThat(completion.get()).isNotNull();
+        completion.get().run();
+
+        assertThat(cancelled).isTrue();
+        verifyNoInteractions(assistantMessageTxService);
+    }
+
+    @Test
+    void timeoutCancelsUpstreamBeforeWaitingForBlockedNetworkWrite() throws Exception {
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch releaseWrite = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        Sinks.Many<ChatResponse> sink = Sinks.many().unicast().onBackpressureBuffer();
+        SseEmitter emitter = start(sink.asFlux().doOnCancel(cancelled::countDown));
+        task.get().run();
+        doAnswer(call -> {
+            writing.countDown();
+            assertThat(releaseWrite.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(emitter).send(any(SseEmitter.SseEventBuilder.class));
+        CompletableFuture<Void> writer = CompletableFuture.runAsync(() -> sink.tryEmitNext(response("回答")));
+        CompletableFuture<Void> expiring = null;
+        try {
+            assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue();
+            expiring = CompletableFuture.runAsync(timeoutCallback());
+            assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseWrite.countDown();
+        }
+        writer.get(5, TimeUnit.SECONDS);
+        if (expiring != null) {
+            expiring.get(5, TimeUnit.SECONDS);
+        }
+        verifyNoInteractions(assistantMessageTxService);
+    }
+
+    @Test
+    void transportErrorCancelsModelWithoutTryingToSendAnotherEvent() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        start(Flux.<ChatResponse>never().doOnCancel(() -> cancelled.set(true)));
+        task.get().run();
+
+        assertThat(transportError.get()).isNotNull();
+        transportError.get().accept(new IOException("断开"));
+
+        assertThat(cancelled).isTrue();
+        assertThat(eventNames()).containsExactly("start");
+        verifyNoInteractions(assistantMessageTxService);
+    }
+
+    @Test
+    void timeoutBeforeQueuedTaskRunsSkipsRetrievalAndModel() {
+        start(Flux.never());
+
+        timeoutCallback().run();
+        task.get().run();
+
+        verifyNoInteractions(vectorStore, assistantMessageTxService);
+        verify(chatClient, never()).prompt();
+        assertThat(eventNames()).doesNotContain("start", "content", "end");
+    }
+
+    @Test
+    void cancellationDuringRetrievalDoesNotStartModelAfterRetrievalReturns() throws Exception {
+        CountDownLatch retrieving = new CountDownLatch(1);
+        CountDownLatch releaseRetrieval = new CountDownLatch(1);
+        when(vectorStore.similaritySearch(any(org.springframework.ai.vectorstore.SearchRequest.class)))
+                .thenAnswer(call -> {
+                    retrieving.countDown();
+                    assertThat(releaseRetrieval.await(5, TimeUnit.SECONDS)).isTrue();
+                    return List.of();
+                });
+        start(Flux.never());
+        CompletableFuture<Void> work = CompletableFuture.runAsync(() -> task.get().run());
+        try {
+            assertThat(retrieving.await(5, TimeUnit.SECONDS)).isTrue();
+            completion.get().run();
+        } finally {
+            releaseRetrieval.countDown();
+        }
+        work.get(5, TimeUnit.SECONDS);
+
+        verify(chatClient, never()).prompt();
+        verifyNoInteractions(assistantMessageTxService);
+        assertThat(eventNames()).containsExactly("start");
+    }
+
+    @Test
+    void sendFailureCancelsEvenWhenSourceEmitsSynchronouslyDuringSubscribe() {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        failingEvent = "content";
+        SseEmitter emitter = start(Flux.create(sink -> {
+            sink.onCancel(() -> cancelled.set(true));
+            sink.next(response("第一段"));
+            sink.next(response("第二段"));
+            sink.complete();
+        }));
+
+        task.get().run();
+
+        assertThat(cancelled).isTrue();
+        verifyNoInteractions(assistantMessageTxService);
+        assertThat(eventNames()).doesNotContain("end");
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    @Test
+    void modelErrorSendsOneErrorWithoutSavingPartialAnswer() {
+        SseEmitter emitter = start(Flux.concat(Flux.just(response("部分回答")),
+                Flux.error(new IllegalStateException("模型调用失败"))));
+
+        task.get().run();
+
+        assertThat(eventNames()).containsExactly("start", "content", "error");
+        verifyNoInteractions(assistantMessageTxService);
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    @Test
+    void saveFailureSendsErrorInsteadOfEnd() {
+        when(assistantMessageTxService.save(eq(10L), eq(7L), anyString(), anyList()))
+                .thenThrow(new IllegalStateException("保存失败"));
+        SseEmitter emitter = start(Flux.just(response("完整回答")));
+
+        task.get().run();
+
+        assertThat(eventNames()).containsExactly("start", "content", "error");
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    @Test
+    void timeoutDuringAtomicSaveSuppressesEndAndDoesNotRepeatSave() throws Exception {
+        CountDownLatch saving = new CountDownLatch(1);
+        CountDownLatch allowCommit = new CountDownLatch(1);
+        when(assistantMessageTxService.save(eq(10L), eq(7L), anyString(), anyList()))
+                .thenAnswer(call -> {
+                    saving.countDown();
+                    assertThat(allowCommit.await(5, TimeUnit.SECONDS)).isTrue();
+                    Message message = new Message();
+                    message.setId(101L);
+                    return message;
+                });
+        Sinks.Many<ChatResponse> sink = Sinks.many().unicast().onBackpressureBuffer();
+        SseEmitter emitter = start(sink.asFlux());
+        task.get().run();
+        sink.tryEmitNext(response("完整回答"));
+        CompletableFuture<Void> generation = CompletableFuture.runAsync(sink::tryEmitComplete);
+        try {
+            assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
+            timeoutCallback().run();
+        } finally {
+            allowCommit.countDown();
+        }
+        generation.get(5, TimeUnit.SECONDS);
+
+        verify(assistantMessageTxService, times(1)).save(10L, 7L, "完整回答", List.of());
+        assertThat(eventNames()).doesNotContain("end");
+        verify(emitter, never()).complete();
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    @Test
+    void endSendFailureDoesNotSaveAnswerTwiceOrSendErrorAfterCommit() {
+        failingEvent = "end";
+        SseEmitter emitter = start(Flux.just(response("完整回答")));
+
+        task.get().run();
+
+        verify(assistantMessageTxService, times(1)).save(10L, 7L, "完整回答", List.of());
+        assertThat(eventNames()).containsExactly("start", "content");
+        verify(emitter, times(1)).completeWithError(any());
+    }
+
+    private SseEmitter start(Flux<ChatResponse> responses) {
+        when(chatClient.prompt().system(anyString()).messages(anyList()).user(anyString())
+                .stream().chatResponse()).thenReturn(responses);
+        clearInvocations(chatClient);
+        return service.streamMessage(10L, "问题", 7L);
+    }
+
+    private Runnable timeoutCallback() {
+        assertThat(timeout.get()).as("SSE must register a timeout callback").isNotNull();
+        return timeout.get();
+    }
+
+    private List<String> eventNames() {
+        return events.stream().map(event -> event.substring(6, event.indexOf('\n'))).toList();
+    }
+
+    private JsonNode eventPayload(String name) throws Exception {
+        String event = events.stream().filter(value -> value.startsWith("event:" + name + "\n"))
+                .findFirst().orElseThrow();
+        return objectMapper.readTree(event.substring(event.indexOf("data:") + 5).trim());
+    }
+
+    private static ChatResponse response(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+    }
+}

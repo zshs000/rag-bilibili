@@ -157,16 +157,12 @@ const loading = ref(false);
 const streaming = ref(false);
 const inlineError = ref("");
 const draft = ref("");
-let abortController = null;
-let streamThrottleTimer = null;
-let pendingAssistantMessage = null;
-let pendingAssistantDelta = "";
+let activeStream = null;
 
 loadSession();
 
 onBeforeUnmount(() => {
   abortStream();
-  clearPendingStreamFrame();
 });
 
 function roleMeta(role) {
@@ -220,51 +216,40 @@ async function reloadSession() {
 }
 
 function abortStream() {
-  if (abortController) {
-    abortController.abort();
-    abortController = null;
-  }
-  flushPendingAssistantContent();
-  streaming.value = false;
+  if (!activeStream) return;
+  flushPendingAssistantContent(activeStream);
+  activeStream.controller.abort();
 }
 
-function clearPendingStreamFrame() {
-  if (!streamThrottleTimer) {
-    return;
-  }
-  clearTimeout(streamThrottleTimer);
-  streamThrottleTimer = null;
+function clearPendingStreamFrame(stream) {
+  if (!stream?.timer) return;
+  clearTimeout(stream.timer);
+  stream.timer = null;
 }
 
-function flushPendingAssistantContent() {
-  clearPendingStreamFrame();
-  if (!pendingAssistantMessage || !pendingAssistantDelta) {
-    pendingAssistantDelta = "";
-    return;
-  }
+function flushPendingAssistantContent(stream) {
+  clearPendingStreamFrame(stream);
+  if (!stream?.pendingDelta) return;
 
-  pendingAssistantMessage = patchMessage(pendingAssistantMessage.localKey, (current) => ({
+  patchMessage(stream.assistantKey, (current) => ({
     ...current,
-    content: `${current.content || ""}${pendingAssistantDelta}`,
+    content: `${current.content || ""}${stream.pendingDelta}`,
   }));
-  pendingAssistantDelta = "";
+  stream.pendingDelta = "";
 }
 
-function scheduleAssistantContent(message, delta) {
-  pendingAssistantMessage = message;
-  pendingAssistantDelta += delta;
+function scheduleAssistantContent(stream, delta) {
+  stream.pendingDelta += delta;
+  if (stream.timer) return;
 
-  if (streamThrottleTimer) {
-    return;
-  }
-
-  streamThrottleTimer = setTimeout(() => {
-    streamThrottleTimer = null;
-    flushPendingAssistantContent();
+  stream.timer = setTimeout(() => {
+    stream.timer = null;
+    flushPendingAssistantContent(stream);
   }, 100);
 }
 
 async function sendMessage() {
+  if (activeStream) return;
   inlineError.value = "";
 
   const currentDraft = draft.value.trim();
@@ -290,7 +275,14 @@ async function sendMessage() {
 
   messages.value.push(userMessage, assistantMessage);
   streaming.value = true;
-  abortController = new AbortController();
+  const stream = {
+    controller: new AbortController(),
+    assistantKey: assistantMessage.localKey,
+    pendingDelta: "",
+    timer: null,
+  };
+  activeStream = stream;
+  const isCurrentStream = () => activeStream === stream && !stream.controller.signal.aborted;
   let hasStarted = false;
   let hasCompleted = false;
 
@@ -300,6 +292,7 @@ async function sendMessage() {
       { content: currentDraft },
       {
         start(payload) {
+          if (!isCurrentStream()) return;
           hasStarted = true;
           patchMessage(userMessage.localKey, (current) => ({
             ...current,
@@ -309,18 +302,19 @@ async function sendMessage() {
           logger.info("chat", "收到 start 事件", payload);
         },
         content(payload) {
-          if (!payload.delta) {
+          if (!isCurrentStream() || hasCompleted || !payload.delta) {
             return;
           }
-          scheduleAssistantContent(assistantMessage, payload.delta);
+          scheduleAssistantContent(stream, payload.delta);
         },
         end(payload) {
-          flushPendingAssistantContent();
+          if (!isCurrentStream() || hasCompleted) return;
+          flushPendingAssistantContent(stream);
           hasCompleted = true;
-          pendingAssistantMessage = patchMessage(assistantMessage.localKey, (current) => ({
+          patchMessage(assistantMessage.localKey, (current) => ({
             ...current,
             id: payload.assistantMessageId || current.id,
-            content: payload.fullContent || current.content,
+            content: payload.fullContent ?? current.content,
             sources: payload.sources || current.sources || [],
           }));
           logger.info("chat", "收到 end 事件", payload);
@@ -329,14 +323,23 @@ async function sendMessage() {
           throw new Error(payload?.message || "流式回答出现异常。");
         },
       },
-      abortController.signal
+      stream.controller.signal
     );
+    if (stream.controller.signal.aborted) {
+      throw Object.assign(new Error("已停止当前流式响应"), { name: "AbortError" });
+    }
+    if (!hasCompleted) {
+      throw new Error("回答生成中断，未收到结束事件，请稍后刷新会话。");
+    }
+    if (!isCurrentStream()) return;
     const latestMessages = await messagesApi.list(sessionId);
+    if (!isCurrentStream()) return;
     messages.value = latestMessages.map((item) => withLocalKey(item));
     ElMessage.success("回答生成完成");
   } catch (error) {
-    flushPendingAssistantContent();
-    if (error?.name === "AbortError") {
+    flushPendingAssistantContent(stream);
+    if (activeStream !== stream) return;
+    if (stream.controller.signal.aborted || error?.name === "AbortError") {
       if (!hasStarted) {
         messages.value = messages.value.filter(
           (item) => item.localKey !== userMessage.localKey && item.localKey !== assistantMessage.localKey
@@ -365,11 +368,12 @@ async function sendMessage() {
       }
     }
   } finally {
-    pendingAssistantMessage = null;
-    pendingAssistantDelta = "";
-    clearPendingStreamFrame();
-    streaming.value = false;
-    abortController = null;
+    stream.pendingDelta = "";
+    clearPendingStreamFrame(stream);
+    if (activeStream === stream) {
+      streaming.value = false;
+      activeStream = null;
+    }
   }
 }
 </script>
