@@ -2,6 +2,7 @@ package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.dto.response.MessageSourceResponse;
 import com.example.ragbilibili.config.ChatProperties;
+import com.example.ragbilibili.config.RetrievalProperties;
 import com.example.ragbilibili.entity.Message;
 import com.example.ragbilibili.entity.MessageSource;
 import com.example.ragbilibili.entity.Session;
@@ -56,6 +57,7 @@ class ChatServiceStreamLifecycleTest {
     private CitationService citationService;
     private ChatClient chatClient;
     private ChatProperties properties;
+    private RetrievalProperties retrievalProperties;
     private ChatQuotaManager quotaManager;
     private MockedConstruction<SseEmitter> emitterConstruction;
     private final AtomicReference<Runnable> task = new AtomicReference<>();
@@ -89,6 +91,9 @@ class ChatServiceStreamLifecycleTest {
         ReflectionTestUtils.setField(service, "chatProperties", properties);
         ReflectionTestUtils.setField(service, "quotaManager", quotaManager);
         ReflectionTestUtils.setField(service, "promptBudget", new ChatPromptBudget(properties));
+        retrievalProperties = new RetrievalProperties();
+        ReflectionTestUtils.setField(service, "retrievalProperties", retrievalProperties);
+        ReflectionTestUtils.setField(service, "retrievalQuery", new ConversationRetrievalQuery(retrievalProperties));
         Session session = new Session();
         session.setId(10L);
         session.setUserId(7L);
@@ -484,6 +489,31 @@ class ChatServiceStreamLifecycleTest {
         try (ChatQuotaManager.Lease next = quotaManager.acquire(7L, 10L)) {
             assertThat(next).isNotNull();
         }
+    }
+
+    @Test
+    void enabledFollowUpHistoryOnlyChangesRetrievalAndKeepsTheCurrentModelQuestion() {
+        retrievalProperties.setFollowUpHistoryEnabled(true);
+        Message question = new Message();
+        question.setId(98L);
+        question.setRole("USER");
+        question.setContent("OPPO Find X9s Pro 的影像怎么样？");
+        Message answer = new Message();
+        answer.setId(99L);
+        answer.setRole("ASSISTANT");
+        answer.setContent("这段视频介绍了这款手机的影像。");
+        when(messageMapper.selectRecentBeforeId(10L, 100L, 20)).thenReturn(List.of(question, answer));
+        start("它的主摄有什么特点？", Flux.just(response("完整回答")));
+
+        task.get().run();
+
+        ArgumentCaptor<org.springframework.ai.vectorstore.SearchRequest> request =
+                ArgumentCaptor.forClass(org.springframework.ai.vectorstore.SearchRequest.class);
+        verify(vectorStore).similaritySearch(request.capture());
+        assertThat(request.getValue().getQuery()).isEqualTo(
+                "历史问题：OPPO Find X9s Pro 的影像怎么样？\n当前追问：它的主摄有什么特点？");
+        verify(chatClient.prompt().system(anyString()).messages(anyList())).user("它的主摄有什么特点？");
+        verify(messageMapper, times(1)).selectRecentBeforeId(10L, 100L, 20);
     }
 
     @Test

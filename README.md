@@ -306,6 +306,7 @@ Vite 开发服务器会把 `/api/*` 代理到 `VITE_PROXY_TARGET`，默认是 `h
 - Embedding 默认每批最多 10 个分片、6000 个估算 token，向量写入每批最多 10 条；可通过 `spring.ai.alibaba.dashvector.embedding-batch-size`、`embedding-batch-max-tokens`、`upsert-batch-size` 调整。
 - 对话默认限制每个实例同时生成 20 路、每用户 2 路、每会话 1 路，对应 `rag.chat.max-global-concurrent`、`max-user-concurrent`、`max-session-concurrent`。完成、失败、取消或超时后释放名额。
 - `rag.chat.max-input-tokens` 默认 4096，`prompt-tokens` 默认 12000（含输出预留），`reserved-output-tokens` 默认 2048。使用 JTokkit 估算 token，按预算保留最近完整历史轮次；当前问题和检索内容超预算时结束本轮并返回错误。
+- 连续追问检索支持有限历史补全，默认关闭；参数、标注样例和真实服务对照命令见[连续追问检索评测](docs/development/连续追问检索评测.md)。
 - 注册开关由后端配置项 `register.enabled` 控制，默认开启
 - 仓库内部分历史文档与当前代码实现存在少量差异，建议以实际工程配置与源码为准
 

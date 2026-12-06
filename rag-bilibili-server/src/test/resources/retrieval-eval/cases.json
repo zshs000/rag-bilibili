@@ -1,0 +1,223 @@
+{
+  "description": "从本地字幕清洗样本抽取的8段原文；12个问题和相关片段标签为人工编写，覆盖直接提问、带指代追问、跨视频、切换主题及片段集内无答案。保留ASR原字串。",
+  "documents": [
+    {
+      "id": "food-fresh",
+      "bvid": "BV1Brd2BTE1b",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1Brd2BTE1b/cleaned-transcript.txt",
+      "firstLine": 15,
+      "lastLine": 19,
+      "text": "粤菜啊哈这个好\n我其实是一个比较重口味的人啊\n但是粤菜我吃着真的很舒服\n广东人对食材的追求还是很顶级的\n吃什么东西要求一个新鲜"
+    },
+    {
+      "id": "food-location",
+      "bvid": "BV1Brd2BTE1b",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1Brd2BTE1b/cleaned-transcript.txt",
+      "firstLine": 20,
+      "lastLine": 33,
+      "text": "你们光知道粤菜好吃\n其实广东我觉得最好吃的是农家乐\n你们喜欢吃农家乐的\n可以去广东试一下\n不要在广州附近吃\n你们就去顺德禅城这些地方吃\n尤其是顺德啊\n在顺德你几乎吃不到难吃的东西\n每一家都很好吃\n因为难吃的店根本就开不下去啊\n粤西的可以去肇庆吃\n肇庆的白切鸡什么的\n和广佛味道不太一样\n但是也很好吃啊"
+    },
+    {
+      "id": "food-beijing",
+      "bvid": "BV1Brd2BTE1b",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1Brd2BTE1b/cleaned-transcript.txt",
+      "firstLine": 3,
+      "lastLine": 14,
+      "text": "北京菜\n北京有菜吗\n烤鸭烤鸭蒜还有吗\n京酱肉丝凑凑活活爆肚\n那是小吃吧\n还有吗\n我可能孤陋寡闻了\n我去北京就吃过这么几样\n剩下的你说葱烧海参三不沾什么的\n我记得是鲁菜\n也不算京菜\n给个NPC吧"
+    },
+    {
+      "id": "phone-camera",
+      "bvid": "BV1J7oMBAEtu",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1J7oMBAEtu/cleaned-transcript.txt",
+      "firstLine": 21,
+      "lastLine": 33,
+      "text": "2026年第一个狠活竟然是OPPO整的\n那作为一款定位pro级别的机型\n这次的oppo find x9s pro\n不仅史无前例的上了两个亿的大项目\n而且一给就是俩\n这你受得了吗\n可以说这是oppo find x9s pro\n最亮眼的提示就是在于它的主摄和长焦\n都是哈苏2亿像素镜头\n并且其他镜头也是同样不差\n具体参数我直接放在公屏上\n如果用一句话来形容final h9s pro的音响配置\n那就是对标ultra"
+    },
+    {
+      "id": "phone-mode",
+      "bvid": "BV1J7oMBAEtu",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1J7oMBAEtu/cleaned-transcript.txt",
+      "firstLine": 34,
+      "lastLine": 43,
+      "text": "在相机内打开哈苏超清模式的2亿像素开关\n即可调用主摄和长焦\n拍摄2亿像素照片\n在这个模式下\n得益于2亿像素加大底的这个优势啊\n可以看到无论是主摄和长焦\nfind的X9s pro拍摄的样子\n画面都足够的清晰\n这组建筑的样张放大看\n甚至能看到上面螺丝的纹理"
+    },
+    {
+      "id": "phone-crop",
+      "bvid": "BV1J7oMBAEtu",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1J7oMBAEtu/cleaned-transcript.txt",
+      "firstLine": 46,
+      "lastLine": 56,
+      "text": "当然高像素最大的好处不仅仅是样商\n有着更丰富的细节\n最主要的还是在于照片在二次裁切构图之后\n依旧足够清晰\n就比如这组红墙样张\n乍一看哎\n画面歪斜\n没有主体\n但是经过二次裁切之后\n主体就变成了北京两个字的灯牌\n从废片挽救成了一张能发的照片"
+    },
+    {
+      "id": "spy-delivery",
+      "bvid": "BV1AHo5B9Ejs",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1AHo5B9Ejs/cleaned-transcript.txt",
+      "firstLine": 3,
+      "lastLine": 12,
+      "text": "他们要找的是我包里的这份情报\n按照原定的计划\n火车在八点整会经过一处废弃站台\n在收到街头同志的安全信号后\n我会把情报伪装成垃圾丢出窗外\n通过这种方式\n我已经传递了不知多少情报\n虽然不知道每份情报的具体内容\n也不知道他们的重要程度\n但我总能很好的完成任务"
+    },
+    {
+      "id": "spy-risk",
+      "bvid": "BV1AHo5B9Ejs",
+      "source": "subtitle-cleaning-eval-lab/outputs/batch-BV1AHo5B9Ejs/cleaned-transcript.txt",
+      "firstLine": 13,
+      "lastLine": 20,
+      "text": "只是这次我如果继续传递情报\n一定会暴露甚至牺牲\n如果放弃传递\n因为情报是用特殊药水写的\n大概率可以躲过搜查\n但任务也会失败\n记住务必完成任务\n同时也要确保自身安全"
+    }
+  ],
+  "cases": [
+    {
+      "id": "food-direct",
+      "group": "direct",
+      "bvid": null,
+      "question": "视频里为什么说粤菜吃着舒服？",
+      "history": [],
+      "expectedIds": [
+        "food-fresh"
+      ]
+    },
+    {
+      "id": "food-location-direct",
+      "group": "direct",
+      "bvid": null,
+      "question": "广东农家乐推荐去哪些地方吃？",
+      "history": [],
+      "expectedIds": [
+        "food-location"
+      ]
+    },
+    {
+      "id": "phone-direct",
+      "group": "direct",
+      "bvid": null,
+      "question": "OPPO Find X9s Pro 主摄和长焦的规格是什么？",
+      "history": [],
+      "expectedIds": [
+        "phone-camera"
+      ]
+    },
+    {
+      "id": "spy-direct",
+      "group": "direct",
+      "bvid": null,
+      "question": "片中原定几点经过废弃站台，怎么传递情报？",
+      "history": [],
+      "expectedIds": [
+        "spy-delivery"
+      ]
+    },
+    {
+      "id": "food-follow-up",
+      "group": "follow-up",
+      "bvid": null,
+      "question": "那推荐去哪吃？",
+      "history": [
+        {
+          "user": "粤菜有哪些特点？",
+          "assistant": "这段视频谈到了粤菜口味和食材。"
+        }
+      ],
+      "expectedIds": [
+        "food-location"
+      ]
+    },
+    {
+      "id": "phone-follow-up",
+      "group": "follow-up",
+      "bvid": null,
+      "question": "它的主摄和长焦有什么特点？",
+      "history": [
+        {
+          "user": "OPPO Find X9s Pro 的影像怎么样？",
+          "assistant": "这段视频介绍了这款手机的影像。"
+        }
+      ],
+      "expectedIds": [
+        "phone-camera"
+      ]
+    },
+    {
+      "id": "spy-follow-up",
+      "group": "follow-up",
+      "bvid": null,
+      "question": "那他原定怎么把它送出去？",
+      "history": [
+        {
+          "user": "片中主角要在火车上传递什么？",
+          "assistant": "他要传递情报。"
+        }
+      ],
+      "expectedIds": [
+        "spy-delivery"
+      ]
+    },
+    {
+      "id": "phone-mode-single",
+      "group": "single-video",
+      "bvid": "BV1J7oMBAEtu",
+      "question": "这个模式要怎么打开？",
+      "history": [
+        {
+          "user": "OPPO Find X9s Pro 怎么拍摄两亿像素照片？",
+          "assistant": "视频提到哈苏超清模式。"
+        }
+      ],
+      "expectedIds": [
+        "phone-mode"
+      ]
+    },
+    {
+      "id": "topic-switch",
+      "group": "topic-switch",
+      "bvid": null,
+      "question": "广东农家乐推荐去哪里吃？",
+      "history": [
+        {
+          "user": "OPPO Find X9s Pro 的影像怎么样？",
+          "assistant": "这段视频介绍了这款手机的影像。"
+        }
+      ],
+      "expectedIds": [
+        "food-location"
+      ]
+    },
+    {
+      "id": "cross-video",
+      "group": "cross-video",
+      "bvid": null,
+      "question": "广东农家乐和手机拍照模式分别有什么建议？",
+      "history": [],
+      "expectedIds": [
+        "food-location",
+        "phone-mode"
+      ]
+    },
+    {
+      "id": "no-answer-battery",
+      "group": "no-answer",
+      "bvid": "BV1J7oMBAEtu",
+      "question": "这款手机电池通过了哪项航空认证？",
+      "history": [
+        {
+          "user": "OPPO Find X9s Pro 的影像怎么样？",
+          "assistant": "这段视频介绍了这款手机的影像。"
+        }
+      ],
+      "expectedIds": []
+    },
+    {
+      "id": "no-answer-price",
+      "group": "no-answer",
+      "bvid": "BV1Brd2BTE1b",
+      "question": "顺德农家乐套餐的具体价格是多少？",
+      "history": [
+        {
+          "user": "粤菜有哪些特点？",
+          "assistant": "这段视频谈到了粤菜口味和食材。"
+        }
+      ],
+      "expectedIds": []
+    }
+  ]
+}

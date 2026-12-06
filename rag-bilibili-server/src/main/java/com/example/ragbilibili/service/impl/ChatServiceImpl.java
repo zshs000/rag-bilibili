@@ -2,6 +2,7 @@ package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.vectorstore.dashvector.DashVectorStore;
 import com.example.ragbilibili.config.ChatProperties;
+import com.example.ragbilibili.config.RetrievalProperties;
 import com.example.ragbilibili.dto.sse.SseContentEvent;
 import com.example.ragbilibili.dto.sse.SseEndEvent;
 import com.example.ragbilibili.dto.sse.SseStartEvent;
@@ -76,10 +77,15 @@ public class ChatServiceImpl implements ChatService {
     private ChatPromptBudget promptBudget;
 
     @Autowired
+    private RetrievalProperties retrievalProperties;
+
+    @Autowired
+    private ConversationRetrievalQuery retrievalQuery;
+
+    @Autowired
     @Qualifier("taskExecutor")
     private TaskExecutor taskExecutor;
 
-    private static final int TOP_K = 5;
     private static final long SSE_TIMEOUT = 60000L;
     private static final int HISTORY_FETCH_LIMIT = 20;
 
@@ -137,7 +143,8 @@ public class ChatServiceImpl implements ChatService {
                 if (!lifecycle.isActive()) {
                     return;
                 }
-                List<Document> relevantDocs = retrieveRelevantDocuments(session, content, userId, dashVectorStore);
+                String query = retrievalQuery.build(content, historyMessages);
+                List<Document> relevantDocs = retrieveRelevantDocuments(session, query, userId, dashVectorStore);
                 if (!lifecycle.isActive()) {
                     return;
                 }
@@ -255,8 +262,8 @@ public class ChatServiceImpl implements ChatService {
             return dashVectorStore.similaritySearch(
                     SearchRequest.builder()
                             .query(query)
-                            .topK(TOP_K)
-                            .similarityThreshold(0.0)
+                            .topK(retrievalProperties.getTopK())
+                            .similarityThreshold(retrievalProperties.getSimilarityThreshold())
                             .filterExpression(
                                     filterExpressionBuilder.and(
                                             filterExpressionBuilder.eq("userId", userId),
@@ -269,8 +276,8 @@ public class ChatServiceImpl implements ChatService {
             return dashVectorStore.similaritySearch(
                     SearchRequest.builder()
                             .query(query)
-                            .topK(TOP_K)
-                            .similarityThreshold(0.0)
+                            .topK(retrievalProperties.getTopK())
+                            .similarityThreshold(retrievalProperties.getSimilarityThreshold())
                             .filterExpression(filterExpressionBuilder.eq("userId", userId).build())
                             .build()
             );
