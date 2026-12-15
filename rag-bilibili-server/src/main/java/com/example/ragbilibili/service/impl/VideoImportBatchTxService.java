@@ -15,6 +15,7 @@ import com.example.ragbilibili.mapper.VectorCleanupMapper;
 import com.example.ragbilibili.util.BVIDParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -107,7 +108,7 @@ public class VideoImportBatchTxService {
         return updated;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public VideoImportItem claimNext(long lastUserId) {
         for (int attempt = 0; attempt < 10; attempt++) {
             VideoImportItem candidate = itemMapper.selectNextQueued(lastUserId);
