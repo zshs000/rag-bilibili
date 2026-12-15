@@ -93,7 +93,7 @@ npm run dev
 ```bash
 cd subtitle-probe
 npm install
-npx playwright install chromium
+npx playwright-core install chromium
 ```
 
 ## 验证要求

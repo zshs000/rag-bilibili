@@ -24,6 +24,6 @@ node probe.mjs --url "https://www.bilibili.com/video/BV1xxx" --timeout-ms 8000
 如果缺少 Chromium：
 
 ```bash
-npx playwright install chromium
+npx playwright-core install chromium
 ```
 

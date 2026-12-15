@@ -38,6 +38,10 @@ stdout 输出 JSON 结果
 node probe.mjs --url "https://www.bilibili.com/video/BV1xxx" --timeout-ms 8000
 ```
 
+`--timeout-ms` 是浏览器启动、页面导航和按钮探测共用的总预算。成功、失败或超时后都会关闭浏览器；后端超时或中断时会清理 Node 及其后代进程。
+
+探测期间的临时 Playwright 连接只监听 `127.0.0.1`，连接和浏览器启动共用上述预算。Node 加载模块与最后的进程树清理由后端额外等待 3 秒；清理超时时，后端会保留已输出的完整探测结果。
+
 ### 输出格式
 
 ```json
@@ -78,7 +82,7 @@ Process process = pb.start();
 ## 注意事项
 
 - 需要安装 Node.js 和 Playwright 依赖：`npm install`
-- 需要安装 Chromium：`npx playwright install chromium`，或使用系统已安装的 Chrome/Edge
+- 需要安装 Chromium：`npx playwright-core install chromium`，或使用系统已安装的 Chrome/Edge；命令使用项目内的 Playwright 版本，工具也会查找它下载的 Chromium
 - 凭证通过环境变量传入，后端调用时需设置 `BILIBILI_SESSDATA`、`BILIBILI_BILI_JCT`、`BILIBILI_BUVID3`
 
 ## 相关文档

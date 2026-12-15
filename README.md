@@ -201,7 +201,7 @@ http://localhost:8080
 ```powershell
 cd subtitle-probe
 npm install
-npx playwright install chromium
+npx playwright-core install chromium
 ```
 
 如果未安装这些依赖，后端仍可启动，但字幕探测与失败后重试辅助能力无法正常工作。

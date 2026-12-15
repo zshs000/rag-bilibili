@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -59,18 +60,27 @@ public class PlaywrightSubtitleProbeService {
             putIfHasText(environment, "BILIBILI_BUVID3", credentials.getBuvid3());
         }
 
+        Process process = null;
         try {
-            Process process = processBuilder.start();
+            process = processBuilder.start();
             ByteArrayOutputStream stdoutBuffer = new ByteArrayOutputStream();
             ByteArrayOutputStream stderrBuffer = new ByteArrayOutputStream();
             Thread stdoutCollector = startStreamCollector(process.getInputStream(), stdoutBuffer, "subtitle-probe-stdout");
             Thread stderrCollector = startStreamCollector(process.getErrorStream(), stderrBuffer, "subtitle-probe-stderr");
             boolean finished = process.waitFor(properties.getTimeoutMillis() + 3000, TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
+                destroyProcessTree(process);
                 process.waitFor(1, TimeUnit.SECONDS);
                 joinCollector(stdoutCollector);
                 joinCollector(stderrCollector);
+                String stdout = stdoutBuffer.toString(StandardCharsets.UTF_8).trim();
+                if (!stdout.isBlank()) {
+                    try {
+                        return parseResult(stdout);
+                    } catch (IOException e) {
+                        log.warn("subtitle probe output incomplete after timeout: {}", e.getMessage());
+                    }
+                }
                 return SubtitleProbeResult.unknown("probe process timeout");
             }
 
@@ -89,19 +99,38 @@ public class PlaywrightSubtitleProbeService {
                 return SubtitleProbeResult.unknown("probe output blank");
             }
 
-            JsonNode jsonNode = objectMapper.readTree(stdout);
-            SubtitleProbeStatus status = parseStatus(jsonNode.path("status").asText(""));
-            String reason = jsonNode.path("reason").asText("");
-            if (status == SubtitleProbeStatus.UNKNOWN && !stderr.isBlank()) {
+            SubtitleProbeResult result = parseResult(stdout);
+            if (result.getStatus() == SubtitleProbeStatus.UNKNOWN && !stderr.isBlank()) {
                 log.info("subtitle probe unknown, stderr={}", stderr);
             }
-            return new SubtitleProbeResult(status, reason);
+            return result;
         } catch (IOException e) {
             log.warn("subtitle probe process start failed: {}", e.getMessage());
             return SubtitleProbeResult.unknown("probe process start failed");
         } catch (InterruptedException e) {
+            if (process != null) {
+                destroyProcessTree(process);
+            }
             Thread.currentThread().interrupt();
             return SubtitleProbeResult.unknown("probe interrupted");
+        }
+    }
+
+    private SubtitleProbeResult parseResult(String stdout) throws IOException {
+        JsonNode jsonNode = objectMapper.readTree(stdout);
+        if (!jsonNode.isObject() || !jsonNode.path("status").isTextual() || !jsonNode.path("reason").isTextual()) {
+            throw new IOException("probe output must contain status and reason");
+        }
+        SubtitleProbeStatus status = parseStatus(jsonNode.path("status").asText());
+        return new SubtitleProbeResult(status, jsonNode.path("reason").asText());
+    }
+
+    private void destroyProcessTree(Process process) {
+        // Capture descendants before stopping Node, which would reparent its children.
+        List<ProcessHandle> descendants = process.descendants().toList();
+        process.destroyForcibly();
+        for (ProcessHandle descendant : descendants) {
+            descendant.destroyForcibly();
         }
     }
 
