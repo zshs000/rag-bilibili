@@ -65,7 +65,7 @@ mybatis:
   type-aliases-package: com.example.ragbilibili.entity
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 
 server:
   port: 8080
@@ -156,6 +156,6 @@ rag:
 logging:
   level:
     com.example.ragbilibili: INFO
-    org.springframework.ai: DEBUG
+    org.springframework.ai: INFO
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
