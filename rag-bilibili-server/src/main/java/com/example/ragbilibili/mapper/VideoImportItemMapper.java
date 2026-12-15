@@ -17,7 +17,7 @@ public interface VideoImportItemMapper {
 
     List<VideoImportItem> selectByBatchId(@Param("batchId") Long batchId);
 
-    VideoImportItem selectNextQueued();
+    VideoImportItem selectNextQueued(@Param("lastUserId") long lastUserId);
 
     int claim(@Param("id") Long id, @Param("startTime") LocalDateTime startTime);
 

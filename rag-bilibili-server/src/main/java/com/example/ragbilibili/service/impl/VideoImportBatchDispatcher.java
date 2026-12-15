@@ -92,8 +92,11 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
 
     private void drain(AtomicInteger remainingWorkers) {
         try {
+            // 每个 worker 按用户轮转，同一用户的明细仍按提交顺序领取。
+            long lastUserId = 0L;
             VideoImportItem item;
-            while ((item = txService.claimNext()) != null) {
+            while ((item = txService.claimNext(lastUserId)) != null) {
+                lastUserId = item.getUserId();
                 process(item);
             }
         } finally {

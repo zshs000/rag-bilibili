@@ -51,6 +51,22 @@ class VideoImportMapperContractTest {
     }
 
     @Test
+    void queuedSelectionRotatesUsersAndKeepsOldestItemFirst() throws IOException {
+        Configuration configuration = new Configuration();
+        String resource = "mapper/VideoImportItemMapper.xml";
+        try (var stream = Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(stream, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        var sql = configuration.getMappedStatement(VideoImportItemMapper.class.getName() + ".selectNextQueued")
+                .getBoundSql(Map.of("lastUserId", 7L));
+
+        assertThat(sql.getSql().replaceAll("\\s+", " "))
+                .contains("WHERE status = 'QUEUED' ORDER BY CASE WHEN user_id > ? THEN 0 ELSE 1 END, user_id, id LIMIT 1");
+        assertThat(sql.getParameterMappings()).extracting(ParameterMapping::getProperty)
+                .containsExactly("lastUserId");
+    }
+
+    @Test
     void videoUpdatePersistsImportTimeChangedByRetry() throws IOException {
         Configuration configuration = new Configuration();
         String resource = "mapper/VideoMapper.xml";

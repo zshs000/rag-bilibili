@@ -47,7 +47,9 @@
 
     <select id="selectNextQueued" resultMap="BaseResultMap">
         SELECT <include refid="columns"/> FROM video_import_item
-        WHERE status = 'QUEUED' ORDER BY id LIMIT 1
+        WHERE status = 'QUEUED'
+        ORDER BY CASE WHEN user_id &gt; #{lastUserId} THEN 0 ELSE 1 END, user_id, id
+        LIMIT 1
     </select>
 
     <update id="claim">

@@ -108,9 +108,9 @@ public class VideoImportBatchTxService {
     }
 
     @Transactional
-    public VideoImportItem claimNext() {
+    public VideoImportItem claimNext(long lastUserId) {
         for (int attempt = 0; attempt < 10; attempt++) {
-            VideoImportItem candidate = itemMapper.selectNextQueued();
+            VideoImportItem candidate = itemMapper.selectNextQueued(lastUserId);
             if (candidate == null) {
                 return null;
             }
@@ -164,7 +164,7 @@ public class VideoImportBatchTxService {
     }
 
     public boolean hasQueuedItems() {
-        return itemMapper.selectNextQueued() != null;
+        return itemMapper.selectNextQueued(0L) != null;
     }
 
     public void clearExpiredCredentials() {

@@ -21,6 +21,8 @@ import java.time.LocalDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
@@ -34,6 +36,57 @@ class VideoImportBatchTxServiceTest {
     @Mock private VideoMapper videoMapper;
     @Mock private VectorCleanupMapper cleanupMapper;
     @InjectMocks private VideoImportBatchTxService service;
+
+    @Test
+    void lostClaimsKeepUserCursorForAllTenAttempts() {
+        VideoImportItem lost = new VideoImportItem();
+        lost.setId(101L);
+        lost.setBatchId(10L);
+        when(itemMapper.selectNextQueued(7L)).thenReturn(lost);
+        when(itemMapper.claim(eq(101L), any())).thenReturn(0);
+
+        assertThat(service.claimNext(7L)).isNull();
+
+        verify(itemMapper, org.mockito.Mockito.times(10)).selectNextQueued(7L);
+        verify(itemMapper, org.mockito.Mockito.times(10)).claim(eq(101L), any());
+        verify(batchMapper, never()).refreshSummary(anyLong());
+        verify(itemMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void successfulClaimRefreshesTheClaimedBatch() {
+        VideoImportItem claimed = new VideoImportItem();
+        claimed.setId(102L);
+        claimed.setBatchId(11L);
+        when(itemMapper.selectNextQueued(7L)).thenReturn(claimed);
+        when(itemMapper.claim(eq(102L), any())).thenReturn(1);
+        when(itemMapper.selectById(102L)).thenReturn(claimed);
+
+        assertThat(service.claimNext(7L)).isSameAs(claimed);
+
+        verify(itemMapper).selectNextQueued(7L);
+        verify(batchMapper).refreshSummary(11L);
+    }
+
+    @Test
+    void emptyQueueDoesNotAttemptAClaim() {
+        when(itemMapper.selectNextQueued(7L)).thenReturn(null);
+
+        assertThat(service.claimNext(7L)).isNull();
+
+        verify(itemMapper, never()).claim(anyLong(), any());
+        verify(batchMapper, never()).refreshSummary(anyLong());
+    }
+
+    @Test
+    void queueCheckStartsAtUserZero() {
+        when(itemMapper.selectNextQueued(0L)).thenReturn(new VideoImportItem(), (VideoImportItem) null);
+
+        assertThat(service.hasQueuedItems()).isTrue();
+        assertThat(service.hasQueuedItems()).isFalse();
+
+        verify(itemMapper, org.mockito.Mockito.times(2)).selectNextQueued(0L);
+    }
 
     @Test
     void createsQueuedSkippedAndFailedItemsWithoutFailingWholeBatch() {

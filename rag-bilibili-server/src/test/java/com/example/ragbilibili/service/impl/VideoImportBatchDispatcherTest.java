@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -46,7 +47,7 @@ class VideoImportBatchDispatcherTest {
     @Test
     void dispatchesExactlyTwoWorkersAndMarksSuccessfulItem() {
         VideoImportItem item = item();
-        when(txService.claimNext()).thenReturn(item, null, null);
+        when(txService.claimNext(anyLong())).thenReturn(item, null, null);
         when(txService.loadBatch(10L)).thenReturn(batch());
         when(credentialCipher.decrypt("ciphertext"))
                 .thenReturn(new BatchImportCredentials("sess", "csrf", "buvid"));
@@ -67,7 +68,7 @@ class VideoImportBatchDispatcherTest {
         VideoImportItem first = item();
         VideoImportItem second = item();
         second.setId(102L);
-        when(txService.claimNext()).thenReturn(first, second, null, null);
+        when(txService.claimNext(anyLong())).thenReturn(first, second, null, null);
         when(txService.loadBatch(10L)).thenReturn(batch());
         when(credentialCipher.decrypt("ciphertext"))
                 .thenReturn(new BatchImportCredentials("sess", "csrf", "buvid"));
@@ -85,6 +86,27 @@ class VideoImportBatchDispatcherTest {
     }
 
     @Test
+    void advancesUserCursorAndStartsEachWorkerFromZero() {
+        VideoImportItem first = item();
+        VideoImportItem second = item();
+        second.setId(102L);
+        second.setUserId(8L);
+        when(txService.claimNext(0L)).thenReturn(first, (VideoImportItem) null);
+        when(txService.claimNext(7L)).thenReturn(second);
+        when(txService.claimNext(8L)).thenReturn(null);
+        when(txService.completeIfAlreadyImported(any())).thenReturn(true);
+
+        dispatcher.dispatch();
+        ArgumentCaptor<Runnable> workers = ArgumentCaptor.forClass(Runnable.class);
+        verify(batchImportExecutor, org.mockito.Mockito.times(2)).execute(workers.capture());
+        workers.getAllValues().forEach(Runnable::run);
+
+        ArgumentCaptor<Long> cursors = ArgumentCaptor.forClass(Long.class);
+        verify(txService, org.mockito.Mockito.times(4)).claimNext(cursors.capture());
+        assertThat(cursors.getAllValues()).containsExactly(0L, 7L, 8L, 0L);
+    }
+
+    @Test
     void recoversInterruptedItemsWhenApplicationStarts() {
         ReflectionTestUtils.setField(dispatcher, "recoveryComplete", false);
         dispatcher.recoverAndDispatch();
@@ -96,7 +118,7 @@ class VideoImportBatchDispatcherTest {
 
     @Test
     void expiredItemFailsWithoutDecryptingOrImporting() {
-        when(txService.claimNext()).thenReturn(item(), null, null);
+        when(txService.claimNext(anyLong())).thenReturn(item(), null, null);
         VideoImportBatch expired = batch();
         expired.setCredentialsExpireTime(LocalDateTime.now().minusMinutes(1));
         when(txService.loadBatch(10L)).thenReturn(expired);
@@ -132,7 +154,7 @@ class VideoImportBatchDispatcherTest {
     @Test
     void completesExistingSuccessfulVideoBeforeReadingCredentials() {
         VideoImportItem item = item();
-        when(txService.claimNext()).thenReturn(item, null, null);
+        when(txService.claimNext(anyLong())).thenReturn(item, null, null);
         when(txService.completeIfAlreadyImported(item)).thenReturn(true);
 
         dispatcher.dispatch();
@@ -147,7 +169,7 @@ class VideoImportBatchDispatcherTest {
     @Test
     void completesVideoThatSucceedsBetweenPrecheckAndImport() {
         VideoImportItem item = item();
-        when(txService.claimNext()).thenReturn(item, null, null);
+        when(txService.claimNext(anyLong())).thenReturn(item, null, null);
         when(txService.completeIfAlreadyImported(item)).thenReturn(false, true);
         when(txService.loadBatch(10L)).thenReturn(batch());
         when(credentialCipher.decrypt("ciphertext"))
