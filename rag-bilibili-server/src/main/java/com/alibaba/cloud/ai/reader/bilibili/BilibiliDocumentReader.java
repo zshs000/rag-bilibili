@@ -101,11 +101,11 @@ public class BilibiliDocumentReader implements DocumentReader {
     private BilibiliVideoSubtitles readResource(BilibiliResource resource, TrackSelection trackSelection) {
         try {
             String bvid = resource.getBvid();
-            JsonNode videoData = parseJson(sendGet(resource, API_VIDEO_INFO + "?bvid=" + encode(bvid))).path("data");
+            JsonNode videoData = readApiData(resource, API_VIDEO_INFO + "?bvid=" + encode(bvid), false);
             String title = videoData.path("title").asText("");
             String description = videoData.path("desc").asText("");
 
-            JsonNode pageData = parseJson(sendGet(resource, API_PAGE_LIST + "?bvid=" + encode(bvid))).path("data");
+            JsonNode pageData = readApiData(resource, API_PAGE_LIST + "?bvid=" + encode(bvid), false);
             if (!pageData.isArray() || pageData.isEmpty()) {
                 return null;
             }
@@ -120,6 +120,9 @@ public class BilibiliDocumentReader implements DocumentReader {
                 pages.add(new BilibiliSubtitlePage(cid, pageNumber, part, tracks));
             }
             return new BilibiliVideoSubtitles(bvid, title, description, pages);
+        }
+        catch (ApiException ex) {
+            throw ex;
         }
         catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -178,7 +181,7 @@ public class BilibiliDocumentReader implements DocumentReader {
 
         String wRid = md5(queryString + mixinKey);
         String playerUrl = API_PLAYER_WBI + "?" + queryString + "&w_rid=" + wRid;
-        JsonNode playerData = parseJson(sendGet(resource, playerUrl)).path("data");
+        JsonNode playerData = readApiData(resource, playerUrl, false);
         JsonNode subtitleList = playerData.path("subtitle").path("subtitles");
 
         if (!subtitleList.isArray() || subtitleList.isEmpty()) {
@@ -244,7 +247,7 @@ public class BilibiliDocumentReader implements DocumentReader {
     }
 
     private String getMixinKey(BilibiliResource resource) throws IOException, InterruptedException {
-        JsonNode navData = parseJson(sendGet(resource, API_NAV)).path("data").path("wbi_img");
+        JsonNode navData = readApiData(resource, API_NAV, true).path("wbi_img");
         String imgUrl = navData.path("img_url").asText("");
         String subUrl = navData.path("sub_url").asText("");
         String imgKey = extractFileNameWithoutSuffix(imgUrl);
@@ -262,6 +265,20 @@ public class BilibiliDocumentReader implements DocumentReader {
 
     private String sendGet(BilibiliResource resource, String url) throws IOException, InterruptedException {
         return httpTransport.get(resource, url);
+    }
+
+    private JsonNode readApiData(BilibiliResource resource, String url, boolean allowAnonymousNav)
+            throws IOException, InterruptedException {
+        JsonNode response = parseJson(sendGet(resource, url));
+        JsonNode codeNode = response.path("code");
+        if (!codeNode.isIntegralNumber()) {
+            throw new ApiException(null, null, "B站 API 响应缺少整数 code");
+        }
+        int code = codeNode.intValue();
+        if (code != 0 && !(allowAnonymousNav && code == -101 && response.path("data").has("wbi_img"))) {
+            throw new ApiException(code, response.path("message").asText(""));
+        }
+        return response.path("data");
     }
 
     private static String buildCookieHeader(BilibiliCredentials credentials) {
@@ -325,6 +342,34 @@ public class BilibiliDocumentReader implements DocumentReader {
         return objectMapper.readTree(json);
     }
 
+    /** 上游业务错误与 HTTP 状态，供调用方按自己的错误契约处理。 */
+    public static final class ApiException extends RuntimeException {
+        private final Integer apiCode;
+        private final Integer httpStatus;
+
+        public ApiException(int apiCode, String message) {
+            this(apiCode, null, "B站 API 错误: code=" + apiCode + ", message=" + message);
+        }
+
+        private ApiException(Integer apiCode, Integer httpStatus, String message) {
+            super(message);
+            this.apiCode = apiCode;
+            this.httpStatus = httpStatus;
+        }
+
+        public static ApiException forHttpStatus(int status) {
+            return new ApiException(null, status, "B站 HTTP 错误: status=" + status);
+        }
+
+        public Integer getApiCode() {
+            return apiCode;
+        }
+
+        public Integer getHttpStatus() {
+            return httpStatus;
+        }
+    }
+
     @FunctionalInterface
     interface HttpTransport {
         String get(BilibiliResource resource, String url) throws IOException, InterruptedException;
@@ -350,7 +395,7 @@ public class BilibiliDocumentReader implements DocumentReader {
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
             );
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IOException("HTTP " + response.statusCode() + " for url: " + url);
+                throw ApiException.forHttpStatus(response.statusCode());
             }
             return response.body();
         }

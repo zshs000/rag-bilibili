@@ -292,8 +292,19 @@ public class VideoServiceImpl implements VideoService {
     }
 
     private BilibiliVideoSubtitles readSubtitles(BilibiliResource resource) {
-        List<BilibiliVideoSubtitles> videos = new BilibiliDocumentReader(resource).readSubtitles();
-        return videos.isEmpty() ? null : videos.get(0);
+        try {
+            List<BilibiliVideoSubtitles> videos = new BilibiliDocumentReader(resource).readSubtitles();
+            return videos.isEmpty() ? null : videos.get(0);
+        } catch (BilibiliDocumentReader.ApiException e) {
+            ErrorCode errorCode = ErrorCode.BILIBILI_SOURCE_REQUEST_FAILED;
+            if (Integer.valueOf(-101).equals(e.getApiCode())) {
+                errorCode = ErrorCode.BILIBILI_CREDENTIAL_INVALID;
+            } else if (Integer.valueOf(-412).equals(e.getApiCode())
+                    || Integer.valueOf(412).equals(e.getHttpStatus())) {
+                errorCode = ErrorCode.BILIBILI_RISK_CONTROLLED;
+            }
+            throw new BusinessException(errorCode.getCode(), e.getMessage());
+        }
     }
 
     private BilibiliVideoSubtitles retryReadSubtitles(BilibiliResource resource, String bvid) {

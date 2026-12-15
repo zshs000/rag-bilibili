@@ -6,11 +6,13 @@ import org.springframework.ai.document.Document;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -90,6 +92,77 @@ class BilibiliDocumentReaderTest {
         assertFalse(transport.requestedUrls.stream().anyMatch(url -> url.contains("subtitle/en-page1.json")));
     }
 
+    @Test
+    void readSubtitlesRejectsVideoInfoErrorBeforeLoadingPages() {
+        assertApiFailure("https://api.bilibili.com/x/web-interface/view", -101, "账号未登录", 1);
+    }
+
+    @Test
+    void readSubtitlesRejectsPageListErrorBeforeLoadingTracks() {
+        assertApiFailure("https://api.bilibili.com/x/player/pagelist", -412, "请求被风控限制", 2);
+    }
+
+    @Test
+    void readSubtitlesRejectsPlayerErrorBeforeDownloadingSubtitles() {
+        assertApiFailure("https://api.bilibili.com/x/player/wbi/v2", -400, "请求错误", 4);
+    }
+
+    @Test
+    void anonymousNavCanStillProvideWbiSigningKeys() {
+        FakeHttpTransport transport = new FakeHttpTransport();
+        transport.overrides.put("https://api.bilibili.com/x/web-interface/nav", """
+                {"code":-101,"message":"账号未登录","data":{"wbi_img":{
+                  "img_url":"https://i0.hdslb.com/bfs/wbi/abcdefghijklmnopqrstuvwxyzABCDEF.png",
+                  "sub_url":"https://i0.hdslb.com/bfs/wbi/GHIJKLMNOPQRSTUVWXYZ0123456789ab.png"
+                }}}
+                """);
+
+        List<BilibiliVideoSubtitles> videos = new BilibiliDocumentReader(resource(), transport).readSubtitles();
+
+        assertEquals(2, videos.get(0).pages().size());
+        assertFalse(videos.get(0).pages().get(0).tracks().get(0).cues().isEmpty());
+        assertTrue(transport.requestedUrls.stream()
+                .filter(url -> url.startsWith("https://api.bilibili.com/x/player/wbi/v2"))
+                .allMatch(url -> url.matches(".*&w_rid=[0-9a-f]{32}$")));
+    }
+
+    @Test
+    void httpFailureKeepsItsStatusAndExceptionType() {
+        BilibiliDocumentReader.ApiException failure = BilibiliDocumentReader.ApiException.forHttpStatus(412);
+        BilibiliDocumentReader reader = new BilibiliDocumentReader(resource(), (resource, url) -> {
+            throw failure;
+        });
+
+        assertSame(failure, assertThrows(BilibiliDocumentReader.ApiException.class, reader::readSubtitles));
+        assertEquals(Integer.valueOf(412), failure.getHttpStatus());
+    }
+
+    @Test
+    void apiResponseWithoutCodeFailsAtTheResponseBoundary() {
+        FakeHttpTransport transport = new FakeHttpTransport();
+        transport.overrides.put("https://api.bilibili.com/x/web-interface/view", "{\"data\":{}}");
+
+        BilibiliDocumentReader.ApiException failure = assertThrows(BilibiliDocumentReader.ApiException.class,
+                () -> new BilibiliDocumentReader(resource(), transport).readSubtitles());
+
+        assertTrue(failure.getMessage().contains("缺少整数 code"));
+        assertEquals(1, transport.requestedUrls.size());
+    }
+
+    private void assertApiFailure(String endpoint, int code, String message, int requestCount) {
+        FakeHttpTransport transport = new FakeHttpTransport();
+        transport.overrides.put(endpoint,
+                String.format("{\"code\":%d,\"message\":\"%s\",\"data\":null}", code, message));
+
+        BilibiliDocumentReader.ApiException failure = assertThrows(BilibiliDocumentReader.ApiException.class,
+                () -> new BilibiliDocumentReader(resource(), transport).readSubtitles());
+
+        assertEquals(Integer.valueOf(code), failure.getApiCode());
+        assertEquals("B站 API 错误: code=" + code + ", message=" + message, failure.getMessage());
+        assertEquals(requestCount, transport.requestedUrls.size());
+        assertFalse(transport.requestedUrls.stream().anyMatch(url -> url.startsWith("https://subtitle/")));
+    }
+
     private BilibiliResource resource() {
         BilibiliCredentials credentials = BilibiliCredentials.builder()
                 .sessdata("test-sessdata")
@@ -100,18 +173,24 @@ class BilibiliDocumentReaderTest {
 
     private static final class FakeHttpTransport implements BilibiliDocumentReader.HttpTransport {
         private final List<String> requestedUrls = new ArrayList<>();
+        private final Map<String, String> overrides = new HashMap<>();
 
         @Override
         public String get(BilibiliResource resource, String url) throws IOException {
             requestedUrls.add(url);
+            for (var override : overrides.entrySet()) {
+                if (url.startsWith(override.getKey())) {
+                    return override.getValue();
+                }
+            }
             if (url.startsWith("https://api.bilibili.com/x/web-interface/view")) {
                 return """
-                        {"data":{"title":"结构化测试","desc":"测试说明"}}
+                        {"code":0,"data":{"title":"结构化测试","desc":"测试说明"}}
                         """;
             }
             if (url.startsWith("https://api.bilibili.com/x/player/pagelist")) {
                 return """
-                        {"data":[
+                        {"code":0,"data":[
                           {"cid":101,"page":1,"part":"开场"},
                           {"cid":202,"page":2,"part":"正文"}
                         ]}
@@ -119,7 +198,7 @@ class BilibiliDocumentReaderTest {
             }
             if (url.equals("https://api.bilibili.com/x/web-interface/nav")) {
                 return """
-                        {"data":{"wbi_img":{
+                        {"code":0,"data":{"wbi_img":{
                           "img_url":"https://i0.hdslb.com/bfs/wbi/abcdefghijklmnopqrstuvwxyzABCDEF.png",
                           "sub_url":"https://i0.hdslb.com/bfs/wbi/GHIJKLMNOPQRSTUVWXYZ0123456789ab.png"
                         }}}
@@ -127,7 +206,7 @@ class BilibiliDocumentReaderTest {
             }
             if (url.startsWith("https://api.bilibili.com/x/player/wbi/v2") && url.contains("cid=101")) {
                 return """
-                        {"data":{"subtitle":{"subtitles":[
+                        {"code":0,"data":{"subtitle":{"subtitles":[
                           {"id":11,"lan":"zh-CN","lan_doc":"中文（中国）","is_lock":false,"subtitle_url":"//subtitle/zh-page1.json"},
                           {"id":12,"lan":"en-US","lan_doc":"English","is_lock":false,"subtitle_url":"//subtitle/en-page1.json"}
                         ]}}}
@@ -135,7 +214,7 @@ class BilibiliDocumentReaderTest {
             }
             if (url.startsWith("https://api.bilibili.com/x/player/wbi/v2") && url.contains("cid=202")) {
                 return """
-                        {"data":{"subtitle":{"subtitles":[
+                        {"code":0,"data":{"subtitle":{"subtitles":[
                           {"id":21,"lan":"zh-CN","lan_doc":"中文（中国）","is_lock":false,"subtitle_url":"https://subtitle/zh-page2.json"}
                         ]}}}
                         """;

@@ -237,6 +237,52 @@ class VideoServiceImplTest {
     }
 
     @Test
+    void importVideoShouldReportCredentialErrorWithoutProbing() {
+        assertReaderFailureMapped(new BilibiliDocumentReader.ApiException(-101, "账号未登录"),
+                ErrorCode.BILIBILI_CREDENTIAL_INVALID, false);
+    }
+
+    @Test
+    void importVideoShouldReportApiRiskControlWithoutProbing() {
+        assertReaderFailureMapped(new BilibiliDocumentReader.ApiException(-412, "请求被风控限制"),
+                ErrorCode.BILIBILI_RISK_CONTROLLED, false);
+    }
+
+    @Test
+    void importVideoShouldReportHttpRiskControlWithoutProbing() {
+        assertReaderFailureMapped(BilibiliDocumentReader.ApiException.forHttpStatus(412),
+                ErrorCode.BILIBILI_RISK_CONTROLLED, false);
+    }
+
+    @Test
+    void importVideoShouldPreserveOtherApiErrorWithoutProbing() {
+        assertReaderFailureMapped(new BilibiliDocumentReader.ApiException(-400, "请求错误"),
+                ErrorCode.BILIBILI_SOURCE_REQUEST_FAILED, false);
+    }
+
+    @Test
+    void importBatchVideoShouldPreserveApiErrorForFailedItem() {
+        assertReaderFailureMapped(new BilibiliDocumentReader.ApiException(-412, "请求被风控限制"),
+                ErrorCode.BILIBILI_RISK_CONTROLLED, true);
+    }
+
+    @Test
+    void importVideoShouldKeepNetworkFailureAsImportFailure() {
+        try (MockedConstruction<BilibiliDocumentReader> readers = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenThrow(new RuntimeException(
+                        "Failed to read bilibili video", new java.io.IOException("connection reset"))))) {
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> videoService.importVideo(buildRequest(), 1L));
+
+            assertEquals(ErrorCode.VIDEO_IMPORT_FAILED.getCode(), exception.getCode());
+            assertEquals(ErrorCode.VIDEO_IMPORT_FAILED.getMessage(), exception.getMessage());
+            assertEquals(1, readers.constructed().size());
+            verify(subtitleProbeService, never()).probe(any(), any());
+        }
+    }
+
+    @Test
     void importVideoShouldRejectWhenCleaningRemovesAllSubtitleSegments() {
         ImportVideoRequest request = buildRequest();
 
@@ -444,6 +490,29 @@ class VideoServiceImplTest {
         request.setBiliJct("biliJct");
         request.setBuvid3("buvid3");
         return request;
+    }
+
+    private void assertReaderFailureMapped(BilibiliDocumentReader.ApiException failure,
+                                          ErrorCode expectedCode, boolean batchImport) {
+        try (MockedConstruction<BilibiliDocumentReader> readers = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenThrow(failure))) {
+            BusinessException exception = assertThrows(BusinessException.class, () -> {
+                if (batchImport) {
+                    videoService.importBatchVideo(buildRequest(), 1L, 101L);
+                } else {
+                    videoService.importVideo(buildRequest(), 1L);
+                }
+            });
+
+            assertEquals(expectedCode.getCode(), exception.getCode());
+            assertEquals(failure.getMessage(), exception.getMessage());
+            assertEquals(1, readers.constructed().size());
+            verify(subtitleProbeService, never()).probe(any(), any());
+            verify(dashVectorStore, never()).add(any());
+            verify(videoImportTxService, never()).createImportingVideo(any(), any());
+            verify(videoImportTxService, never()).createImportingVideo(any(), any(), any());
+        }
     }
 
     private BilibiliSubtitleTrack subtitleTrack(long id, String language, String text) {
