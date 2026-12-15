@@ -34,6 +34,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -266,13 +267,28 @@ public class VideoServiceImpl implements VideoService {
     private List<TimestampedSubtitleChunk> buildTimestampedChunks(BilibiliVideoSubtitles subtitles) {
         List<TimestampedSubtitleChunk> chunks = new ArrayList<>();
         for (BilibiliSubtitlePage page : subtitles.pages()) {
-            if (page.tracks().isEmpty()) {
+            BilibiliSubtitleTrack track = selectSubtitleTrack(page);
+            if (track == null) {
                 continue;
             }
-            BilibiliSubtitleTrack track = page.tracks().get(0);
             chunks.addAll(subtitleCueChunker.split(page, track, subtitleCleaningTransformer.cleanCues(track.cues())));
         }
         return chunks;
+    }
+
+    private BilibiliSubtitleTrack selectSubtitleTrack(BilibiliSubtitlePage page) {
+        return page.tracks().stream()
+                .filter(track -> !track.cues().isEmpty())
+                .min(Comparator.comparingInt(this::subtitleTrackPriority))
+                .orElse(null);
+    }
+
+    private int subtitleTrackPriority(BilibiliSubtitleTrack track) {
+        String language = track.language();
+        if (language.equals("zh") || language.startsWith("zh-")) {
+            return 0;
+        }
+        return language.startsWith("ai-zh") ? 1 : 2;
     }
 
     private BilibiliVideoSubtitles readSubtitles(BilibiliResource resource) {
@@ -300,7 +316,7 @@ public class VideoServiceImpl implements VideoService {
             return false;
         }
         return subtitles.pages().stream()
-                .anyMatch(page -> !page.tracks().isEmpty() && !page.tracks().get(0).cues().isEmpty());
+                .anyMatch(page -> selectSubtitleTrack(page) != null);
     }
 
     private void sleepQuietly(long millis) {

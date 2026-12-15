@@ -6,6 +6,7 @@ import com.alibaba.cloud.ai.reader.bilibili.BilibiliSubtitlePage;
 import com.alibaba.cloud.ai.reader.bilibili.BilibiliSubtitleTrack;
 import com.alibaba.cloud.ai.reader.bilibili.BilibiliVideoSubtitles;
 import com.example.ragbilibili.vectorstore.dashvector.DashVectorStore;
+import com.example.ragbilibili.config.SubtitleChunkingProperties;
 import com.example.ragbilibili.config.SubtitleProbeProperties;
 import com.example.ragbilibili.dto.request.ImportVideoRequest;
 import com.example.ragbilibili.dto.response.VideoResponse;
@@ -208,6 +209,31 @@ class VideoServiceImplTest {
             assertEquals(3500L, indexed.getMetadata().get("endTimeMs"));
             assertEquals("ai-zh", indexed.getMetadata().get("subtitleLanguage"));
         }
+    }
+
+    @Test
+    void importVideoShouldUseAvailableTrackAfterEmptyFirstTrackWithoutProbing() {
+        BilibiliSubtitleTrack empty = new BilibiliSubtitleTrack(1L, "zh-CN", "中文", false, List.of());
+        BilibiliSubtitleTrack available = subtitleTrack(2L, "ai-zh", "后轨自动字幕内容");
+
+        assertSelectedTrackImported(List.of(empty, available), available);
+    }
+
+    @Test
+    void importVideoShouldPreferManualChineseTrackAfterAutomaticChineseTrack() {
+        BilibiliSubtitleTrack automatic = subtitleTrack(1L, "ai-zh", "自动字幕内容");
+        BilibiliSubtitleTrack manual = subtitleTrack(2L, "zh-CN", "人工字幕内容");
+
+        assertSelectedTrackImported(List.of(automatic, manual), manual);
+    }
+
+    @Test
+    void importVideoShouldUseFirstNonEmptyForeignTrackWhenNoChineseTrackIsAvailable() {
+        BilibiliSubtitleTrack empty = new BilibiliSubtitleTrack(1L, "zh-CN", "中文", false, List.of());
+        BilibiliSubtitleTrack english = subtitleTrack(2L, "en", "First English subtitle track.");
+        BilibiliSubtitleTrack japanese = subtitleTrack(3L, "ja", "後ろの日本語字幕です。");
+
+        assertSelectedTrackImported(List.of(empty, english, japanese), english);
     }
 
     @Test
@@ -418,6 +444,53 @@ class VideoServiceImplTest {
         request.setBiliJct("biliJct");
         request.setBuvid3("buvid3");
         return request;
+    }
+
+    private BilibiliSubtitleTrack subtitleTrack(long id, String language, String text) {
+        BilibiliSubtitleCue cue = new BilibiliSubtitleCue(
+                BigDecimal.valueOf(id).add(new BigDecimal("0.25")),
+                BigDecimal.valueOf(id + 1).add(new BigDecimal("0.50")), id, 2, text);
+        return new BilibiliSubtitleTrack(id, language, "", false, List.of(cue));
+    }
+
+    private void assertSelectedTrackImported(List<BilibiliSubtitleTrack> tracks,
+                                            BilibiliSubtitleTrack selected) {
+        BilibiliSubtitlePage page = new BilibiliSubtitlePage(123L, 1, "测试分P", tracks);
+        BilibiliVideoSubtitles subtitles = new BilibiliVideoSubtitles(
+                "BV1KMwgeKECx", "测试标题", "测试描述", List.of(page));
+        ReflectionTestUtils.setField(videoService, "subtitleCueChunker",
+                new SubtitleCueChunker(new SubtitleChunkingProperties()));
+        when(subtitleCleaningTransformer.cleanCues(selected.cues())).thenReturn(selected.cues());
+        stubSuccessfulImportFlow();
+
+        try (MockedConstruction<BilibiliDocumentReader> readers = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenReturn(List.of(subtitles)))) {
+            VideoResponse response = videoService.importVideo(buildRequest(), 1L);
+
+            assertEquals(VideoStatus.SUCCESS.getCode(), response.getStatus());
+            assertEquals(1, readers.constructed().size());
+            verify(subtitleProbeService, never()).probe(any(), any());
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<Document>> documents = ArgumentCaptor.forClass(List.class);
+            verify(dashVectorStore).add(documents.capture());
+            assertEquals(1, documents.getValue().size());
+            Document indexed = documents.getValue().get(0);
+            BilibiliSubtitleCue cue = selected.cues().get(0);
+            assertEquals(cue.content(), indexed.getText());
+            assertEquals(selected.language(), indexed.getMetadata().get("subtitleLanguage"));
+            assertEquals(123L, indexed.getMetadata().get("cid"));
+            assertEquals(1, indexed.getMetadata().get("pageNumber"));
+            assertEquals(cue.from().movePointRight(3).longValueExact(), indexed.getMetadata().get("startTimeMs"));
+            assertEquals(cue.to().movePointRight(3).longValueExact(), indexed.getMetadata().get("endTimeMs"));
+
+            ArgumentCaptor<PreparedVideoImportData> prepared = ArgumentCaptor.forClass(PreparedVideoImportData.class);
+            verify(videoImportTxService).createImportingVideo(prepared.capture(), eq(1L));
+            PreparedVideoImportData.PreparedChunkPayload payload = prepared.getValue().getChunkPayloads().get(0);
+            assertEquals(indexed.getText(), payload.getChunkText());
+            assertEquals(selected.language(), payload.getSubtitleLanguage());
+        }
     }
 
     private BilibiliVideoSubtitles subtitles() {
