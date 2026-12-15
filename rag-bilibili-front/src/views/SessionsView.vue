@@ -1,98 +1,104 @@
 <template>
   <AppShell
-    eyebrow="Sessions"
-    title="历史会话管理"
-    subtitle="你可以为单个视频创建专注型会话，也可以创建覆盖全部资料的综合会话。选好范围后，继续深入提问即可。"
+    title="全部会话"
+    subtitle="管理单视频精读与全库综合问答记录，也可直接在左侧边栏秒切最近会话"
   >
     <template #header-actions>
-      <div class="toolbar">
-        <el-button type="primary" @click="openCreateDialog()">新建会话</el-button>
-        <el-button @click="loadData()" :loading="loading">刷新</el-button>
-      </div>
+      <el-button type="primary" @click="openCreateDialog()">+ 新建会话</el-button>
     </template>
 
-    <div class="page-grid">
-      <section class="surface span-4 card-section">
-        <div class="card-header">
-          <div>
-            <div class="eyebrow">Session Stats</div>
-            <h2>概览</h2>
-          </div>
+    <!-- Filter & Overview Strip -->
+    <section class="sessions-subbar surface">
+      <div class="scope-stats">
+        <div class="scope-stat">
+          <span>已加载</span>
+          <strong>{{ sessions.length }}</strong>
         </div>
-        <div class="stack">
-          <div class="surface-strong stat-card">
-            <strong>{{ sessions.length }}</strong>
-            <p>当前搜索下已加载的会话</p>
-          </div>
-          <div class="surface-strong stat-card">
-            <strong>{{ singleCount }}</strong>
-            <p>已加载的单视频对话</p>
-          </div>
-          <div class="surface-strong stat-card">
-            <strong>{{ allVideosCount }}</strong>
-            <p>已加载的全视频对话</p>
-          </div>
+        <span class="stat-sep" />
+        <div class="scope-stat">
+          <span class="dot single" />
+          <span>单视频精读</span>
+          <strong>{{ singleCount }}</strong>
         </div>
-      </section>
-
-      <section class="surface span-8 card-section">
-        <div class="card-header">
-          <div>
-            <div class="eyebrow">Conversations</div>
-            <h2>会话列表</h2>
-            <p class="card-caption">如果你想聚焦某一个视频，就创建单视频会话；如果想跨视频比较或总结，就创建全视频会话。</p>
-          </div>
-          <el-input v-model.trim="keyword" placeholder="搜索会话标题" maxlength="100" clearable style="width: 240px" />
+        <span class="stat-sep" />
+        <div class="scope-stat">
+          <span class="dot all" />
+          <span>全库综合</span>
+          <strong>{{ allVideosCount }}</strong>
         </div>
+      </div>
 
-        <el-alert v-if="inlineError" class="alert-inline" type="error" :title="inlineError" show-icon />
+      <div class="filter-actions">
+        <el-input
+          v-model.trim="keyword"
+          placeholder="搜索会话关联标题…"
+          maxlength="100"
+          clearable
+          class="session-search"
+        />
+        <el-button :loading="loading" @click="loadData()">刷新</el-button>
+      </div>
+    </section>
 
-        <div v-if="sessions.length" class="session-list">
-          <article v-for="session in sessions" :key="session.id" class="surface-strong list-card">
-            <div class="list-card-top">
-              <div>
-                <h3>{{ session.videoTitle || "全部视频知识库" }}</h3>
-                <p>
-                  {{
-                    session.sessionType === "SINGLE_VIDEO"
-                      ? "检索范围限定为单个视频。"
-                      : "检索范围限定为当前用户导入的全部视频。"
-                  }}
-                </p>
-              </div>
-              <StatusPill
-                :label="session.sessionType === 'SINGLE_VIDEO' ? '单视频' : '全视频'"
-                :tone="session.sessionType === 'SINGLE_VIDEO' ? 'success' : 'warning'"
-              />
-            </div>
+    <el-alert
+      v-if="inlineError"
+      class="alert-inline top-gap"
+      type="error"
+      :title="inlineError"
+      show-icon
+    />
 
-            <div class="list-card-bottom top-gap">
-              <div class="flow-meta">
-                <span class="badge-inline">
-                  {{ session.sessionType === "SINGLE_VIDEO" ? "围绕单个视频" : "覆盖全部资料" }}
-                </span>
-                <span class="badge-inline">{{ formatDateTime(session.createTime) }}</span>
-              </div>
-              <div class="toolbar">
-                <el-button type="primary" plain @click="openChat(session.id)">进入对话</el-button>
-                <el-button type="danger" plain @click="removeSession(session)">删除</el-button>
-              </div>
-            </div>
-          </article>
+    <!-- Session Grid -->
+    <div v-if="sessions.length" class="session-card-grid top-gap">
+      <article
+        v-for="session in sessions"
+        :key="session.id"
+        class="session-card surface"
+        @click="openChat(session.id)"
+      >
+        <div class="session-card-top">
+          <StatusPill
+            :label="session.sessionType === 'SINGLE_VIDEO' ? '单视频精读' : '全库综合检索'"
+            :tone="session.sessionType === 'SINGLE_VIDEO' ? 'primary' : 'pink'"
+          />
+          <span class="session-time">{{ formatDateTime(session.createTime) }}</span>
         </div>
 
-        <EmptyState
-          v-else
-          badge="SESSIONS"
-          title="当前没有会话"
-          description="先创建一个单视频或全视频会话，再开始问答。"
-        >
-          <el-button type="primary" @click="openCreateDialog()">立即创建</el-button>
-        </EmptyState>
-        <div v-if="hasMore" class="toolbar top-gap">
-          <el-button :loading="loading" @click="loadData(true)">加载更多会话</el-button>
+        <h3 class="session-title">
+          {{ session.videoTitle || "全部视频知识库" }}
+        </h3>
+
+        <p class="session-desc">
+          {{
+            session.sessionType === "SINGLE_VIDEO"
+              ? "仅在该视频的字幕向量分片内精准检索与溯源。"
+              : "跨当前账号已导入的全部视频进行综合归纳与横向对比。"
+          }}
+        </p>
+
+        <div class="session-card-bottom" @click.stop>
+          <el-button type="primary" size="small" @click="openChat(session.id)">
+            进入对话
+          </el-button>
+          <el-button type="danger" size="small" plain @click="removeSession(session)">
+            删除
+          </el-button>
         </div>
-      </section>
+      </article>
+    </div>
+
+    <div v-else class="top-gap">
+      <EmptyState
+        badge="SESSIONS"
+        title="暂无匹配的问答会话"
+        :description="keyword ? '当前筛选关键词下没有匹配的会话记录。' : '创建一个“单视频精读”或“全库综合”会话，立即开始提问。'"
+      >
+        <el-button type="primary" @click="openCreateDialog()">立即创建会话</el-button>
+      </EmptyState>
+    </div>
+
+    <div v-if="hasMore" class="load-more-row top-gap">
+      <el-button :loading="loading" @click="loadData(true)">加载更多会话</el-button>
     </div>
 
     <SessionDialog
@@ -108,7 +114,6 @@
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-
 import AppShell from "../components/AppShell.vue";
 import EmptyState from "../components/EmptyState.vue";
 import SessionDialog from "../components/SessionDialog.vue";
@@ -200,7 +205,7 @@ async function handleCreateSession(payload) {
 
 async function removeSession(session) {
   try {
-    await ElMessageBox.confirm(`确定删除这个会话吗？`, "删除会话", {
+    await ElMessageBox.confirm("确定删除这个会话吗？历史对话记录将被一并移除。", "删除会话", {
       confirmButtonText: "确认删除",
       cancelButtonText: "取消",
       type: "warning",
@@ -219,3 +224,136 @@ async function openChat(sessionId) {
   await router.push({ name: "chat", params: { sessionId } });
 }
 </script>
+
+<style scoped>
+.sessions-subbar {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.scope-stats {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.scope-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--rb-text-secondary);
+}
+
+.scope-stat strong {
+  font-size: 17px;
+  font-weight: 750;
+  color: var(--rb-text);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.dot.single { background: var(--rb-blue); }
+.dot.all { background: var(--rb-pink); }
+
+.stat-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--rb-border);
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-search {
+  width: 240px;
+}
+
+.session-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.session-card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.session-card:hover {
+  border-color: var(--rb-blue-border);
+  box-shadow: var(--rb-shadow-sm);
+  transform: translateY(-2px);
+}
+
+.session-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.session-time {
+  font-size: 12px;
+  color: var(--rb-text-muted);
+}
+
+.session-title {
+  margin: 2px 0 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--rb-text);
+  line-height: 1.45;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.session-desc {
+  margin: 0;
+  flex: 1;
+  font-size: 13px;
+  color: var(--rb-text-secondary);
+  line-height: 1.55;
+}
+
+.session-card-bottom {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rb-border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.load-more-row {
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .session-search,
+  .filter-actions {
+    width: 100%;
+  }
+  .session-card-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

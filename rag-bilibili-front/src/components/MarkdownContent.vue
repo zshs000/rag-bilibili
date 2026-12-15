@@ -19,7 +19,6 @@ const props = defineProps({
   },
 });
 
-// 配置marked
 marked.setOptions({
   breaks: true,
   gfm: true,
@@ -36,17 +35,16 @@ const renderedHtml = computed(() => {
         .map((source) => [String(source.index), source])
     );
     const rawHtml = marked.parse(props.content);
-    // 使用DOMPurify净化HTML，防止XSS攻击
     const sanitized = DOMPurify.sanitize(rawHtml, {
       ALLOWED_TAGS: [
-        'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-        'p', 'br', 'hr',
-        'ul', 'ol', 'li',
-        'a', 'strong', 'em', 'code', 'pre',
-        'blockquote', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-        'img', 'span', 'div'
+        "h1", "h2", "h3", "h4", "h5", "h6",
+        "p", "br", "hr",
+        "ul", "ol", "li",
+        "a", "strong", "em", "code", "pre",
+        "blockquote", "table", "thead", "tbody", "tr", "th", "td",
+        "img", "span", "div",
       ],
-      ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'target', 'rel'],
+      ALLOWED_ATTR: ["href", "src", "alt", "title", "class", "target", "rel"],
       ALLOW_DATA_ATTR: false,
     });
     const container = document.createElement("div");
@@ -89,7 +87,7 @@ function linkCitationTextNodes(container, sourceByIndex) {
       fragment.append(document.createTextNode(text.slice(cursor, matched.index)));
       const anchor = document.createElement("a");
       anchor.href = source.jumpUrl;
-      anchor.title = "跳转到视频来源";
+      anchor.title = "点击空降原视频对应位置";
       anchor.className = "source-citation-link";
       anchor.textContent = matched[0];
       fragment.append(anchor);
@@ -105,84 +103,98 @@ function linkCitationTextNodes(container, sourceByIndex) {
 
 <style scoped>
 .markdown-content {
-  line-height: 1.6;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--rb-text);
   word-wrap: break-word;
+}
+
+.markdown-content :deep(> *:first-child) {
+  margin-top: 0;
+}
+
+.markdown-content :deep(> *:last-child) {
+  margin-bottom: 0;
 }
 
 .markdown-content :deep(h1),
 .markdown-content :deep(h2),
 .markdown-content :deep(h3),
-.markdown-content :deep(h4),
-.markdown-content :deep(h5),
-.markdown-content :deep(h6) {
-  margin-top: 1.5em;
-  margin-bottom: 0.5em;
-  font-weight: 600;
+.markdown-content :deep(h4) {
+  margin: 1.25em 0 0.5em;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--rb-text);
 }
 
 .markdown-content :deep(h1) {
-  font-size: 1.8em;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  font-size: 1.35em;
   padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--rb-border-soft);
 }
 
 .markdown-content :deep(h2) {
-  font-size: 1.5em;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
-  padding-bottom: 0.3em;
+  font-size: 1.2em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--rb-border-soft);
 }
 
 .markdown-content :deep(h3) {
-  font-size: 1.3em;
+  font-size: 1.08em;
 }
 
 .markdown-content :deep(p) {
-  margin-bottom: 0.4em;
+  margin: 0 0 0.75em;
 }
 
 .markdown-content :deep(ul),
 .markdown-content :deep(ol) {
-  margin-bottom: 1em;
-  padding-left: 2em;
+  margin: 0 0 0.85em;
+  padding-left: 1.5em;
 }
 
 .markdown-content :deep(li) {
-  margin-bottom: 0.25em;
+  margin-bottom: 0.3em;
 }
 
 .markdown-content :deep(code) {
-  background-color: rgba(255, 255, 255, 0.08);
-  padding: 0.2em 0.4em;
-  border-radius: 3px;
-  font-family: "Consolas", "Monaco", "Courier New", monospace;
-  font-size: 0.9em;
-  color: #ff6b35;
+  padding: 0.15em 0.42em;
+  border-radius: 5px;
+  background: var(--rb-bg-subtle);
+  border: 1px solid var(--rb-border-soft);
+  font-family: var(--rb-font-mono);
+  font-size: 0.88em;
+  color: var(--rb-pink);
 }
 
 .markdown-content :deep(pre) {
-  background-color: rgba(26, 31, 46, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 1em;
-  border-radius: 5px;
+  margin: 0.75em 0 1em;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--rb-bg-subtle);
+  border: 1px solid var(--rb-border);
   overflow-x: auto;
-  margin-bottom: 1em;
 }
 
 .markdown-content :deep(pre code) {
-  background-color: transparent;
   padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--rb-text);
+  font-size: 13px;
 }
 
 .markdown-content :deep(blockquote) {
-  border-left: 4px solid rgba(255, 107, 53, 0.5);
-  padding-left: 1em;
-  margin-left: 0;
-  color: rgba(255, 255, 255, 0.6);
-  margin-bottom: 1em;
+  margin: 0.75em 0 1em;
+  padding: 6px 14px;
+  border-left: 3px solid var(--rb-blue);
+  background: var(--rb-surface-muted);
+  border-radius: 0 8px 8px 0;
+  color: var(--rb-text-secondary);
 }
 
 .markdown-content :deep(a) {
-  color: #4a90e2;
+  color: var(--rb-blue);
   text-decoration: none;
 }
 
@@ -191,70 +203,51 @@ function linkCitationTextNodes(container, sourceByIndex) {
 }
 
 .markdown-content :deep(.source-citation-link) {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px;
+  padding: 0 6px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--rb-blue-soft);
+  border: 1px solid var(--rb-blue-border);
+  color: var(--rb-blue);
+  font-family: var(--rb-font-mono);
+  font-size: 11.5px;
   font-weight: 700;
-  white-space: nowrap;
+  text-decoration: none !important;
+  vertical-align: baseline;
+  transition: all 0.15s ease;
+}
+
+.markdown-content :deep(.source-citation-link:hover) {
+  background: var(--rb-blue);
+  border-color: var(--rb-blue);
+  color: #ffffff;
 }
 
 .markdown-content :deep(table) {
-  border-collapse: collapse;
   width: 100%;
-  margin-bottom: 1em;
+  border-collapse: collapse;
+  margin: 0.85em 0 1em;
+  font-size: 13.5px;
 }
 
 .markdown-content :deep(th),
 .markdown-content :deep(td) {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 0.5em;
+  padding: 8px 12px;
+  border: 1px solid var(--rb-border);
   text-align: left;
 }
 
 .markdown-content :deep(th) {
-  background-color: rgba(255, 255, 255, 0.05);
+  background: var(--rb-bg-subtle);
   font-weight: 600;
-}
-
-.markdown-content :deep(img) {
-  max-width: 100%;
-  height: auto;
 }
 
 .markdown-content :deep(hr) {
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.15);
-  margin: 1.5em 0;
-}
-
-/* Light Theme Overrides */
-:root[data-theme="light"] .markdown-content :deep(h1),
-:root[data-theme="light"] .markdown-content :deep(h2) {
-  border-bottom-color: #e5e7eb;
-}
-
-:root[data-theme="light"] .markdown-content :deep(code) {
-  background-color: #f3f4f6;
-  color: #ff6b35;
-}
-
-:root[data-theme="light"] .markdown-content :deep(pre) {
-  background-color: #f3f4f6;
-  border-color: #e5e7eb;
-}
-
-:root[data-theme="light"] .markdown-content :deep(blockquote) {
-  border-left-color: #e5e7eb;
-  color: #6b7280;
-}
-
-:root[data-theme="light"] .markdown-content :deep(th),
-:root[data-theme="light"] .markdown-content :deep(td) {
-  border-color: #e5e7eb;
-}
-
-:root[data-theme="light"] .markdown-content :deep(th) {
-  background-color: #f3f4f6;
-}
-
-:root[data-theme="light"] .markdown-content :deep(hr) {
-  border-top-color: #e5e7eb;
+  border-top: 1px solid var(--rb-border-soft);
+  margin: 1.25em 0;
 }
 </style>

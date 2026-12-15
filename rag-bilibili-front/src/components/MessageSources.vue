@@ -1,7 +1,11 @@
 <template>
   <div v-if="trustedSources.length" class="message-sources" aria-label="回答来源">
-    <div class="source-heading">回答来源</div>
-    <div class="source-list">
+    <div class="source-heading">
+      <span>引用视频片段（点击空降 B 站原处）</span>
+      <span class="source-count">{{ trustedSources.length }} 处来源</span>
+    </div>
+
+    <div class="source-grid">
       <a
         v-for="source in trustedSources"
         :key="source.index"
@@ -10,12 +14,18 @@
         target="_blank"
         rel="noopener noreferrer"
       >
-        <span class="source-index">[{{ source.index }}]</span>
-        <span class="source-detail">
-          <strong>{{ source.videoTitle || source.bvid }}</strong>
-          <span>{{ formatSourcePosition(source) }}</span>
-          <span class="source-snippet">{{ source.snippet }}</span>
-        </span>
+        <div class="source-card-top">
+          <span class="source-index">[{{ source.index }}]</span>
+          <span class="source-time-pill">
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              <polygon points="3,2 10,6 3,10" />
+            </svg>
+            {{ formatSourcePosition(source) }}
+          </span>
+        </div>
+
+        <strong class="source-video-title">{{ source.videoTitle || source.bvid }}</strong>
+        <p v-if="source.snippet" class="source-snippet">{{ source.snippet }}</p>
       </a>
     </div>
   </div>
@@ -52,56 +62,91 @@ function formatTimestamp(timeMs) {
 
 <style scoped>
 .message-sources {
-  margin-top: 0.75rem;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rb-border-soft);
 }
 
 .source-heading {
-  margin-bottom: 0.5rem;
-  color: var(--rb-text-soft);
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rb-text-muted);
 }
 
-.source-list {
+.source-count {
+  font-family: var(--rb-font-mono);
+  font-size: 11px;
+}
+
+.source-grid {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
 }
 
 .source-card {
   display: flex;
-  gap: 0.65rem;
-  padding: 0.7rem;
-  border: 1px solid var(--rb-border);
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
   border-radius: 10px;
-  color: inherit;
+  background: var(--rb-surface);
+  border: 1px solid var(--rb-border);
   text-decoration: none;
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 
 .source-card:hover {
-  border-color: var(--rb-accent);
+  border-color: var(--rb-blue);
+  box-shadow: 0 4px 12px rgba(0, 174, 236, 0.12);
   transform: translateY(-1px);
 }
 
+.source-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .source-index {
-  color: var(--rb-accent);
+  font-family: var(--rb-font-mono);
+  font-size: 12px;
   font-weight: 700;
+  color: var(--rb-blue);
 }
 
-.source-detail {
-  display: grid;
-  min-width: 0;
-  gap: 0.2rem;
-  color: var(--rb-text-soft);
-  font-size: 0.85rem;
+.source-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--rb-pink-soft);
+  color: var(--rb-pink);
+  font-family: var(--rb-font-mono);
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.source-detail strong {
+.source-video-title {
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--rb-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .source-snippet {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--rb-text-secondary);
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;

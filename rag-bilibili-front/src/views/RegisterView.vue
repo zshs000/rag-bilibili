@@ -1,112 +1,130 @@
 <template>
-  <div class="auth-page">
-    <button class="theme-toggle-fab" @click="toggleTheme" :title="theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'">
-      <el-icon v-if="theme === 'dark'"><Sunny /></el-icon>
-      <el-icon v-else><Moon /></el-icon>
-    </button>
+  <div class="auth-studio">
+    <header class="auth-topbar">
+      <RouterLink to="/" class="back-home-link">
+        <BrandLogo />
+      </RouterLink>
 
-    <div class="auth-background">
-      <div class="gradient-orb orb-1"></div>
-      <div class="gradient-orb orb-2"></div>
-    </div>
-
-    <div class="auth-container">
-      <div class="auth-card">
-        <div class="auth-header">
-          <RouterLink to="/" class="auth-logo">
-            <span class="logo-icon">RB</span>
-            <span class="logo-text">RAG Bilibili</span>
-          </RouterLink>
-          <h1 class="auth-title">创建账号</h1>
-          <p class="auth-description">开始构建你的视频知识库</p>
-        </div>
-
-        <el-alert v-if="inlineError" class="auth-alert" type="error" :title="inlineError" show-icon />
-
-        <el-form :model="form" class="auth-form" @submit.prevent="handleSubmit">
-          <el-form-item label="用户名">
-            <el-input
-              v-model.trim="form.username"
-              placeholder="3-50 个字符"
-              size="large"
-              :prefix-icon="User"
-            />
-          </el-form-item>
-
-          <el-form-item label="密码">
-            <el-input
-              v-model.trim="form.password"
-              type="password"
-              show-password
-              placeholder="6-20 个字符"
-              size="large"
-              :prefix-icon="Lock"
-            />
-          </el-form-item>
-
-          <el-form-item label="确认密码">
-            <el-input
-              v-model.trim="form.confirmPassword"
-              type="password"
-              show-password
-              placeholder="再次输入密码"
-              size="large"
-              :prefix-icon="Lock"
-            />
-          </el-form-item>
-
-          <el-button
-            type="primary"
-            size="large"
-            class="auth-submit"
-            :loading="authStore.loading"
-            @click="handleSubmit"
-          >
-            立即注册
-          </el-button>
-        </el-form>
-
-        <div class="auth-footer">
-          <span class="auth-footer-text">已经有账号？</span>
-          <RouterLink to="/login" class="auth-footer-link">立即登录</RouterLink>
-        </div>
+      <div class="auth-topbar-right">
+        <RouterLink to="/" class="ghost-link">返回产品介绍</RouterLink>
+        <button
+          type="button"
+          class="theme-icon-btn"
+          :title="theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+          @click="toggleTheme"
+        >
+          <el-icon v-if="theme === 'dark'"><Sunny /></el-icon>
+          <el-icon v-else><Moon /></el-icon>
+        </button>
       </div>
+    </header>
 
-      <div class="auth-features">
-        <div class="feature-item">
-          <div class="feature-icon">🔒</div>
-          <div class="feature-text">
-            <strong>数据隔离</strong>
-            <span>独立的用户数据空间</span>
+    <main class="auth-stage">
+      <div class="auth-layout">
+        <!-- Left Brand Story Panel -->
+        <section class="auth-showcase">
+          <div class="showcase-badge">独立私密知识空间</div>
+          <h2>用 30 秒开启你的 B 站第二大脑</h2>
+          <p>
+            注册后即可拥有完全隔离的个人视频资料库与多轮问答历史。无论是考研网课、硬核编程系列还是长篇商业访谈，都能随存随问。
+          </p>
+
+          <div class="benefit-cards">
+            <div class="benefit-item surface">
+              <strong>多租户严格隔离</strong>
+              <span>视频分片、会话与向量均绑定独立用户 ID，互不可见。</span>
+            </div>
+            <div class="benefit-item surface">
+              <strong>异步队列批量导入</strong>
+              <span>支持收藏夹浏览勾选与最高 50 条视频后台自动排队处理。</span>
+            </div>
+            <div class="benefit-item surface">
+              <strong>原视频一键复核</strong>
+              <span>每条结论均可点击引用锚点空降 B 站对应分 P 与时间位置。</span>
+            </div>
           </div>
-        </div>
-        <div class="feature-item">
-          <div class="feature-icon">⚡</div>
-          <div class="feature-text">
-            <strong>快速开始</strong>
-            <span>注册后立即使用</span>
+        </section>
+
+        <!-- Right Form Card -->
+        <section class="auth-panel surface">
+          <div class="auth-panel-head">
+            <h1>创建免费账号</h1>
+            <p>设置用户名与登录密码，立即进入工作台</p>
           </div>
-        </div>
-        <div class="feature-item">
-          <div class="feature-icon">💾</div>
-          <div class="feature-text">
-            <strong>永久保存</strong>
-            <span>数据长期保存</span>
+
+          <el-alert
+            v-if="inlineError"
+            class="alert-inline"
+            type="error"
+            :title="inlineError"
+            show-icon
+          />
+
+          <el-form :model="form" label-position="top" @submit.prevent="handleSubmit">
+            <el-form-item label="用户名">
+              <el-input
+                v-model.trim="form.username"
+                placeholder="3 - 50 个字符"
+                size="large"
+                :prefix-icon="User"
+                @keyup.enter="handleSubmit"
+              />
+            </el-form-item>
+
+            <el-form-item label="登录密码">
+              <el-input
+                v-model.trim="form.password"
+                type="password"
+                show-password
+                placeholder="6 - 20 个字符"
+                size="large"
+                :prefix-icon="Lock"
+                @keyup.enter="handleSubmit"
+              />
+            </el-form-item>
+
+            <el-form-item label="确认密码">
+              <el-input
+                v-model.trim="form.confirmPassword"
+                type="password"
+                show-password
+                placeholder="再次输入密码"
+                size="large"
+                :prefix-icon="Lock"
+                @keyup.enter="handleSubmit"
+              />
+            </el-form-item>
+
+            <el-button
+              type="primary"
+              size="large"
+              class="submit-btn"
+              :loading="authStore.loading"
+              @click="handleSubmit"
+            >
+              立即注册
+            </el-button>
+          </el-form>
+
+          <div class="auth-switch-row">
+            <span>已经有账号？</span>
+            <RouterLink to="/login" class="switch-link">直接登录</RouterLink>
           </div>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <script setup>
+import { Lock, Moon, Sunny, User } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { User, Lock, Sunny, Moon } from "@element-plus/icons-vue";
 import { reactive, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
-import { useAuthStore } from "../stores/auth";
+import BrandLogo from "../components/BrandLogo.vue";
 import { useTheme } from "../composables/useTheme";
+import { useAuthStore } from "../stores/auth";
 import { notifyError } from "../utils/error";
 
 const { theme, toggleTheme } = useTheme();
@@ -151,342 +169,189 @@ async function handleSubmit() {
 </script>
 
 <style scoped>
-.theme-toggle-fab {
-  position: fixed;
-  top: 2rem;
-  right: 2rem;
-  z-index: 1000;
-  width: 48px;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 50%;
-  color: #ffffff;
-  font-size: 1.25rem;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.theme-toggle-fab:hover {
-  background: rgba(255, 107, 53, 0.2);
-  border-color: rgba(255, 107, 53, 0.5);
-  transform: scale(1.1);
-}
-
-.auth-page {
+.auth-studio {
   min-height: 100vh;
-  background: linear-gradient(180deg, #0f1419 0%, #1a1f2e 100%);
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2rem;
-  position: relative;
-  overflow: hidden;
-  transition: background 0.3s ease;
+  flex-direction: column;
+  background:
+    radial-gradient(580px 300px at 85% 15%, var(--rb-blue-soft), transparent 70%),
+    radial-gradient(520px 280px at 15% 85%, var(--rb-pink-soft), transparent 70%),
+    var(--rb-bg);
 }
 
-:root[data-theme="light"] .auth-page {
-  background: linear-gradient(180deg, #fffbf8 0%, #fff5f0 38%, #ffe8dc 100%);
-}
-
-.auth-background {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-
-.gradient-orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(100px);
-  opacity: 0.3;
-  animation: float 20s ease-in-out infinite;
-}
-
-.orb-1 {
-  width: 500px;
-  height: 500px;
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  top: -150px;
-  right: -150px;
-}
-
-.orb-2 {
-  width: 400px;
-  height: 400px;
-  background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
-  bottom: -100px;
-  left: -100px;
-  animation-delay: 5s;
-}
-
-@keyframes float {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(30px, -30px) scale(1.1);
-  }
-}
-
-.auth-container {
-  position: relative;
-  z-index: 1;
+.auth-topbar {
+  max-width: 1120px;
   width: 100%;
-  max-width: 1000px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3rem;
-  align-items: center;
-}
-
-.auth-card {
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  padding: 3rem;
-}
-
-.auth-header {
-  text-align: center;
-  margin-bottom: 2rem;
-}
-
-.auth-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.75rem;
-  text-decoration: none;
-  margin-bottom: 2rem;
-}
-
-.logo-icon {
-  width: 48px;
-  height: 48px;
+  margin: 0 auto;
+  padding: 18px 24px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  border-radius: 12px;
-  font-weight: 700;
-  font-size: 1.5rem;
-  color: #ffffff;
+  justify-content: space-between;
 }
 
-.logo-text {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: #ffffff;
+.auth-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
-.auth-title {
-  font-size: 2rem;
-  font-weight: 700;
-  color: #ffffff;
-  margin-bottom: 0.5rem;
-}
-
-.auth-description {
-  font-size: 1rem;
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.auth-alert {
-  margin-bottom: 1.5rem;
-}
-
-.auth-form {
-  margin-bottom: 1.5rem;
-}
-
-.auth-form :deep(.el-form-item__label) {
-  color: rgba(255, 255, 255, 0.9);
+.ghost-link {
+  font-size: 13.5px;
   font-weight: 500;
+  color: var(--rb-text-secondary);
+  transition: color 0.15s ease;
 }
 
-.auth-form :deep(.el-input__wrapper) {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: none;
+.ghost-link:hover {
+  color: var(--rb-blue);
 }
 
-.auth-form :deep(.el-input__wrapper:hover) {
-  border-color: rgba(255, 107, 53, 0.5);
+.theme-icon-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--rb-border);
+  background: var(--rb-surface);
+  color: var(--rb-text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
-.auth-form :deep(.el-input__wrapper.is-focus) {
-  border-color: #ff6b35;
-  box-shadow: 0 0 0 2px rgba(255, 107, 53, 0.2);
+.theme-icon-btn:hover {
+  border-color: var(--rb-blue-border);
+  color: var(--rb-blue);
 }
 
-.auth-form :deep(.el-input__inner) {
-  color: #ffffff;
+.auth-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 24px 48px;
 }
 
-.auth-form :deep(.el-input__inner::placeholder) {
-  color: rgba(255, 255, 255, 0.4);
-}
-
-.auth-form :deep(.el-input__prefix) {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-.auth-submit {
+.auth-layout {
   width: 100%;
-  height: 48px;
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  border: none;
-  font-size: 1rem;
+  max-width: 980px;
+  display: grid;
+  grid-template-columns: 1.08fr 0.92fr;
+  gap: 48px;
+  align-items: center;
+}
+
+.showcase-badge {
+  display: inline-block;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--rb-pink-soft);
+  color: var(--rb-pink);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+
+.auth-showcase h2 {
+  margin: 0 0 14px;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: var(--rb-text);
+}
+
+.auth-showcase > p {
+  margin: 0 0 22px;
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: var(--rb-text-secondary);
+}
+
+.benefit-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.benefit-item {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.benefit-item strong {
+  font-size: 13.5px;
+  color: var(--rb-text);
+}
+
+.benefit-item span {
+  font-size: 12.5px;
+  color: var(--rb-text-secondary);
+}
+
+.auth-panel {
+  padding: 34px 32px;
+  border-radius: 16px;
+  box-shadow: var(--rb-shadow-md);
+}
+
+.auth-panel-head {
+  margin-bottom: 22px;
+}
+
+.auth-panel-head h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 750;
+  color: var(--rb-text);
+}
+
+.auth-panel-head p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--rb-text-secondary);
+}
+
+.submit-btn {
+  width: 100%;
+  height: 42px;
+  margin-top: 6px;
+  font-size: 14.5px;
   font-weight: 600;
 }
 
-.auth-submit:hover {
-  background: linear-gradient(135deg, #ff7a45 0%, #ffa02e 100%);
-  transform: translateY(-2px);
-  box-shadow: 0 10px 30px rgba(255, 107, 53, 0.4);
-}
-
-.auth-footer {
+.auth-switch-row {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rb-border-soft);
   text-align: center;
-  padding-top: 1.5rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 13.5px;
+  color: var(--rb-text-secondary);
 }
 
-.auth-footer-text {
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 0.875rem;
-}
-
-.auth-footer-link {
-  color: #ff6b35;
-  text-decoration: none;
+.switch-link {
+  margin-left: 6px;
+  color: var(--rb-blue);
   font-weight: 600;
-  margin-left: 0.5rem;
 }
 
-.auth-footer-link:hover {
+.switch-link:hover {
   text-decoration: underline;
 }
 
-.auth-features {
-  display: flex;
-  flex-direction: column;
-  gap: 2rem;
-}
-
-.feature-item {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 1.5rem;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-}
-
-.feature-icon {
-  font-size: 2rem;
-  width: 60px;
-  height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.2) 0%, rgba(74, 144, 226, 0.2) 100%);
-  border-radius: 12px;
-}
-
-.feature-text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.feature-text strong {
-  color: #ffffff;
-  font-size: 1.125rem;
-}
-
-.feature-text span {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 0.875rem;
-}
-
-@media (max-width: 768px) {
-  .auth-container {
+@media (max-width: 860px) {
+  .auth-layout {
     grid-template-columns: 1fr;
+    max-width: 440px;
   }
 
-  .auth-features {
+  .auth-showcase {
     display: none;
   }
 
-  .auth-card {
-    padding: 2rem;
+  .auth-panel {
+    padding: 28px 22px;
   }
 }
 </style>
-
-/* Light Theme Overrides */
-:root[data-theme="light"] .auth-card {
-  background: rgba(255, 255, 255, 0.9);
-  border-color: rgba(255, 107, 53, 0.14);
-}
-
-:root[data-theme="light"] .logo-text {
-  color: #1a1f2e;
-}
-
-:root[data-theme="light"] .auth-title {
-  color: #1a1f2e;
-}
-
-:root[data-theme="light"] .auth-description {
-  color: #53657f;
-}
-
-:root[data-theme="light"] .auth-form :deep(.el-form-item__label) {
-  color: #1a1f2e;
-}
-
-:root[data-theme="light"] .auth-form :deep(.el-input__wrapper) {
-  background: #ffffff;
-  border-color: rgba(255, 107, 53, 0.14);
-}
-
-:root[data-theme="light"] .auth-form :deep(.el-input__inner) {
-  color: #1a1f2e;
-}
-
-:root[data-theme="light"] .auth-form :deep(.el-input__inner::placeholder) {
-  color: rgba(26, 31, 46, 0.4);
-}
-
-:root[data-theme="light"] .auth-form :deep(.el-input__prefix) {
-  color: rgba(26, 31, 46, 0.5);
-}
-
-:root[data-theme="light"] .auth-footer {
-  border-top-color: rgba(255, 107, 53, 0.14);
-}
-
-:root[data-theme="light"] .auth-footer-text {
-  color: #53657f;
-}
-
-:root[data-theme="light"] .feature-item {
-  background: rgba(255, 255, 255, 0.7);
-  border-color: rgba(255, 107, 53, 0.14);
-}
-
-:root[data-theme="light"] .feature-text strong {
-  color: #1a1f2e;
-}
-
-:root[data-theme="light"] .feature-text span {
-  color: #53657f;
-}

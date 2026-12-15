@@ -3,11 +3,13 @@
     <section class="surface card-section source-config">
       <div class="card-header">
         <div>
-          <div class="eyebrow">Discover</div>
-          <h2>选择视频来源</h2>
-          <p class="card-caption">先浏览和勾选视频，本阶段不会开始导入。</p>
+          <h2>选择 B 站视频来源</h2>
+          <p class="card-caption">支持浏览个人收藏夹或指定 UP 主空间投稿并勾选目标视频。</p>
         </div>
-        <StatusPill :label="sourceMode === 'favorite' ? '我的收藏夹' : 'UP 主投稿'" tone="info" />
+        <StatusPill
+          :label="sourceMode === 'favorite' ? '收藏夹' : 'UP 主投稿'"
+          :tone="sourceMode === 'favorite' ? 'pink' : 'primary'"
+        />
       </div>
 
       <el-radio-group v-model="sourceMode" @change="resetResults">
@@ -37,11 +39,11 @@
             />
           </el-form-item>
           <p class="card-caption credential-hint">
-            公开投稿可以先尝试匿名访问；充电、登录可见内容或遇到风控时再开启登录凭证。
+            公开投稿可先尝试匿名访问；充电专属或遇到风控时再开启登录凭证。
           </p>
         </template>
 
-        <div v-if="sourceMode === 'favorite' || useCredentials" class="credential-grid">
+        <div v-if="sourceMode === 'favorite' || useCredentials" class="credential-grid rb-subcard">
           <el-form-item label="SESSDATA">
             <el-input v-model.trim="credentials.sessdata" type="password" show-password autocomplete="off" />
           </el-form-item>
@@ -53,7 +55,7 @@
           </el-form-item>
         </div>
 
-        <el-form-item v-if="sourceMode === 'favorite' && folders.length" label="收藏夹">
+        <el-form-item v-if="sourceMode === 'favorite' && folders.length" class="top-gap" label="选择收藏夹">
           <el-select v-model="folderId" class="folder-select" @change="loadFirstPage">
             <el-option
               v-for="folder in folders"
@@ -65,27 +67,28 @@
         </el-form-item>
       </el-form>
 
-      <div class="toolbar">
+      <div class="toolbar top-gap">
         <el-button type="primary" :loading="loading" @click="startBrowse">
-          {{ sourceMode === "favorite" && !folders.length ? "获取收藏夹" : "获取视频" }}
+          {{ sourceMode === "favorite" && !folders.length ? "获取收藏夹列表" : "加载视频列表" }}
         </el-button>
         <el-button v-if="sourceMode === 'favorite' && folders.length" :loading="loadingFolders" @click="loadFolders">
           刷新收藏夹
         </el-button>
-        <el-button v-if="sourceMode === 'favorite' || useCredentials" @click="clearCredentials">清除凭证</el-button>
+        <el-button v-if="sourceMode === 'favorite' || useCredentials" @click="clearCredentials">清空凭证</el-button>
       </div>
     </section>
 
     <section class="surface card-section source-results" aria-live="polite">
       <div class="card-header results-header">
         <div>
-          <div class="eyebrow">Preview</div>
-          <h2>视频列表</h2>
+          <h2>候选视频列表</h2>
           <p class="card-caption">
-            {{ pageData ? `共 ${pageData.total} 个视频` : "获取来源后在这里选择视频" }}
+            {{ pageData ? `共发现 ${pageData.total} 个视频` : "配置左侧来源后在这里浏览并勾选视频" }}
           </p>
         </div>
-        <div class="selected-summary">已选择 <strong>{{ selectedVideos.size }}</strong> 个</div>
+        <div class="selected-summary">
+          已勾选 <strong>{{ selectedVideos.size }}</strong> 个
+        </div>
       </div>
 
       <div v-if="pageData?.items?.length" class="selection-toolbar">
@@ -93,24 +96,28 @@
           :model-value="allCurrentSelected"
           :indeterminate="someCurrentSelected"
           @change="toggleCurrentPage"
-        >当前页全选</el-checkbox>
-        <span class="card-caption">本页 {{ selectableItems.length }} 个可选</span>
+        >
+          本页全选
+        </el-checkbox>
+        <span class="card-caption">当前页可选 {{ selectableItems.length }} 个</span>
       </div>
 
-      <el-skeleton v-if="loadingVideos" :rows="6" animated />
+      <el-skeleton v-if="loadingVideos" class="top-gap" :rows="6" animated />
 
       <div v-else-if="pageData?.items?.length" class="video-source-list">
         <article
           v-for="video in pageData.items"
           :key="video.bvid || `${video.title}-${video.publishTime}`"
           class="video-source-row"
-          :class="{ unavailable: video.unavailable }"
+          :class="{ unavailable: video.unavailable, checked: selectedVideos.has(video.bvid) }"
+          @click="!video.unavailable && toggleVideo(video, !selectedVideos.has(video.bvid))"
         >
           <el-checkbox
             class="video-checkbox"
             :model-value="selectedVideos.has(video.bvid)"
             :disabled="video.unavailable"
             :aria-label="`选择 ${video.title}`"
+            @click.stop
             @change="(checked) => toggleVideo(video, checked)"
           />
           <div class="cover-wrap">
@@ -123,14 +130,14 @@
               @error="hideBrokenImage"
             />
             <div class="cover-fallback">BILI</div>
-            <span class="duration-badge">{{ formatDuration(video.durationSeconds) }}</span>
+            <span class="duration-badge code-text">{{ formatDuration(video.durationSeconds) }}</span>
           </div>
           <div class="video-copy">
             <div class="video-title-line">
               <h3>{{ video.title || "未命名视频" }}</h3>
-              <StatusPill v-if="video.unavailable" label="不可用" tone="danger" />
+              <StatusPill v-if="video.unavailable" label="已失效" tone="danger" />
             </div>
-            <p class="card-caption">{{ video.ownerName || "未知 UP" }} · UID {{ video.ownerMid || "--" }}</p>
+            <p class="card-caption">{{ video.ownerName || "未知 UP 主" }} · UID {{ video.ownerMid || "--" }}</p>
             <div class="video-meta">
               <span>{{ formatPublishTime(video.publishTime) }}</span>
               <span class="code-text">{{ video.bvid || "无 BV 号" }}</span>
@@ -139,10 +146,10 @@
         </article>
       </div>
 
-      <el-empty v-else-if="pageData" description="这个来源当前没有可展示的视频" />
-      <div v-else class="results-placeholder">
+      <el-empty v-else-if="pageData" description="该来源下暂无可展示的视频" />
+      <div v-else class="results-placeholder rb-subcard">
         <div class="placeholder-mark">BV</div>
-        <p>选择收藏夹或输入 UP 主后获取视频。</p>
+        <p>在左侧填写收藏夹凭证或输入 UP 主 UID 后获取视频列表。</p>
       </div>
 
       <el-pagination
@@ -162,7 +169,6 @@
 <script setup>
 import { computed, reactive, ref } from "vue";
 import { ElMessage } from "element-plus";
-
 import { bilibiliSourcesApi } from "../api/bilibili-sources";
 import { notifyError } from "../utils/error";
 import StatusPill from "./StatusPill.vue";
@@ -344,31 +350,207 @@ function hideBrokenImage(event) {
 </script>
 
 <style scoped>
-.source-browser { display: grid; grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.58fr); gap: 18px; align-items: start; }
-.source-config { position: sticky; top: 18px; }
-.source-form { display: grid; gap: 2px; }
-.credential-grid { display: grid; grid-template-columns: 1fr; gap: 2px; }
-.credential-hint { margin: -8px 0 14px; }
-.folder-select { width: 100%; }
-.results-header { align-items: center; }
-.selected-summary { padding: 9px 13px; border-radius: 999px; background: var(--rb-accent-soft); color: var(--rb-text); white-space: nowrap; }
-.selected-summary strong { color: var(--rb-accent); }
-.selection-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--rb-border); border-bottom: 1px solid var(--rb-border); }
-.video-source-list { display: grid; }
-.video-source-row { display: grid; grid-template-columns: auto 172px minmax(0, 1fr); gap: 16px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--rb-border); }
-.video-source-row.unavailable { opacity: 0.58; }
-.video-checkbox { margin-right: 0; }
-.cover-wrap { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--rb-panel-strong); }
-.cover-wrap img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
-.cover-fallback { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; color: var(--rb-text-soft); letter-spacing: 0.12em; }
-.duration-badge { position: absolute; z-index: 2; right: 7px; bottom: 7px; padding: 2px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.76); color: white; font-size: 12px; }
-.video-copy { min-width: 0; }
-.video-title-line { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.video-title-line h3 { margin: 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
-.video-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; color: var(--rb-text-soft); font-size: 13px; }
-.results-placeholder { min-height: 360px; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--rb-text-soft); text-align: center; }
-.placeholder-mark { width: 72px; height: 72px; display: grid; place-items: center; border-radius: 22px; background: var(--rb-accent-soft); color: var(--rb-accent); font-weight: 800; font-size: 22px; }
-.source-pagination { justify-content: center; margin-top: 20px; }
-@media (max-width: 980px) { .source-browser { grid-template-columns: 1fr; } .source-config { position: static; } }
-@media (max-width: 620px) { .video-source-row { grid-template-columns: auto 112px minmax(0, 1fr); gap: 10px; } .video-title-line h3 { font-size: 14px; } .video-meta { display: none; } }
+.source-browser {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.55fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.source-config {
+  position: sticky;
+  top: 76px;
+}
+
+.credential-grid {
+  padding: 14px;
+  display: grid;
+  gap: 4px;
+}
+
+.credential-hint {
+  margin: -4px 0 12px;
+}
+
+.folder-select {
+  width: 100%;
+}
+
+.results-header {
+  align-items: center;
+}
+
+.selected-summary {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--rb-blue-soft);
+  color: var(--rb-text);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.selected-summary strong {
+  color: var(--rb-blue);
+  font-family: var(--rb-font-mono);
+}
+
+.selection-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rb-border-soft);
+  border-bottom: 1px solid var(--rb-border-soft);
+}
+
+.video-source-list {
+  display: grid;
+}
+
+.video-source-row {
+  display: grid;
+  grid-template-columns: auto 156px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--rb-border-soft);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.video-source-row:hover {
+  background: var(--rb-surface-hover);
+}
+
+.video-source-row.checked {
+  background: var(--rb-blue-soft);
+}
+
+.video-source-row.unavailable {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cover-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--rb-bg-subtle);
+  border: 1px solid var(--rb-border-soft);
+}
+
+.cover-wrap img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--rb-text-muted);
+  letter-spacing: 0.1em;
+}
+
+.duration-badge {
+  position: absolute;
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(15, 17, 21, 0.78);
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.video-copy {
+  min-width: 0;
+}
+
+.video-title-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.video-title-line h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--rb-text);
+  overflow-wrap: anywhere;
+}
+
+.video-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+  color: var(--rb-text-muted);
+  font-size: 12px;
+}
+
+.results-placeholder {
+  min-height: 280px;
+  padding: 24px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--rb-text-secondary);
+  text-align: center;
+}
+
+.placeholder-mark {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--rb-blue-soft);
+  color: var(--rb-blue);
+  font-family: var(--rb-font-mono);
+  font-weight: 800;
+  font-size: 18px;
+}
+
+.source-pagination {
+  justify-content: center;
+  margin-top: 18px;
+}
+
+@media (max-width: 980px) {
+  .source-browser {
+    grid-template-columns: 1fr;
+  }
+  .source-config {
+    position: static;
+  }
+}
+
+@media (max-width: 620px) {
+  .video-source-row {
+    grid-template-columns: auto 108px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .video-title-line h3 {
+    font-size: 13.5px;
+  }
+  .video-meta {
+    display: none;
+  }
+}
 </style>

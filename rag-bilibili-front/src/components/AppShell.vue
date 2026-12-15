@@ -1,92 +1,169 @@
 <template>
-  <div class="app-shell">
-    <aside class="app-sidebar">
-      <RouterLink to="/" class="nav-brand">
-        <div class="nav-mark">RB</div>
-        <div class="nav-brand-text">
-          <strong>RAG Bilibili</strong>
-          <div class="nav-brand-subtitle">Video Knowledge</div>
-        </div>
-      </RouterLink>
+  <div class="workspace-shell" :class="{ 'is-full-height': fullHeight }">
+    <div
+      v-if="mobileMenuOpen"
+      class="sidebar-backdrop"
+      @click="mobileMenuOpen = false"
+    />
 
-      <div class="user-card">
-        <div class="user-avatar">
-          {{ (authStore.user?.username || "U")[0].toUpperCase() }}
+    <aside class="workspace-sidebar" :class="{ 'is-open': mobileMenuOpen }">
+      <div class="sidebar-top">
+        <RouterLink to="/videos" class="brand-link" @click="mobileMenuOpen = false">
+          <BrandLogo tagline="视频知识库工作台" />
+        </RouterLink>
+
+        <button type="button" class="new-chat-btn" @click="openQuickSessionDialog">
+          <el-icon><Plus /></el-icon>
+          <span>新建 AI 问答</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading">工作台</div>
+        <nav class="sidebar-nav" aria-label="主导航">
+          <RouterLink
+            v-for="item in navItems"
+            :key="item.name"
+            class="sidebar-nav-item"
+            :class="{ active: route.name === item.name }"
+            :to="{ name: item.name }"
+            @click="mobileMenuOpen = false"
+          >
+            <el-icon class="nav-item-icon"><component :is="item.icon" /></el-icon>
+            <span class="nav-item-label">{{ item.label }}</span>
+          </RouterLink>
+        </nav>
+      </div>
+
+      <div class="sidebar-section sidebar-sessions">
+        <div class="sidebar-heading-row">
+          <span class="sidebar-heading">最近对话</span>
+          <RouterLink
+            to="/sessions"
+            class="sidebar-more-link"
+            @click="mobileMenuOpen = false"
+          >
+            管理
+          </RouterLink>
         </div>
-        <div class="user-info">
-          <strong class="user-name">{{ authStore.user?.username || "未登录" }}</strong>
-          <span class="user-status">
-            {{ authStore.isDeveloperMode ? "开发模式" : "已登录" }}
-          </span>
+
+        <div v-if="recentSessions.length" class="recent-session-list">
+          <RouterLink
+            v-for="item in recentSessions"
+            :key="item.id"
+            :to="{ name: 'chat', params: { sessionId: item.id } }"
+            class="recent-session-item"
+            :class="{ active: activeSessionId === item.id }"
+            :title="item.videoTitle || '全部视频知识库'"
+            @click="mobileMenuOpen = false"
+          >
+            <span
+              class="session-scope-dot"
+              :class="item.sessionType === 'ALL_VIDEOS' ? 'all' : 'single'"
+            />
+            <span class="recent-session-title">
+              {{ item.videoTitle || "全部视频知识库" }}
+            </span>
+          </RouterLink>
+        </div>
+        <div v-else class="sidebar-empty-hint">
+          暂无历史对话，点击上方按钮即可开始提问。
         </div>
       </div>
 
-      <nav class="nav-links">
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.name"
-          class="nav-link"
-          :to="{ name: item.name }"
-        >
-          <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
-          <span class="nav-label">{{ item.label }}</span>
-        </RouterLink>
-      </nav>
+      <div class="sidebar-footer">
+        <div class="user-profile">
+          <div class="user-avatar">
+            {{ (authStore.user?.username || "U")[0].toUpperCase() }}
+          </div>
+          <div class="user-meta">
+            <strong class="user-name">{{ authStore.user?.username || "访客" }}</strong>
+            <span class="user-badge">
+              {{ authStore.isDeveloperMode ? "本地开发模式" : "在线工作空间" }}
+            </span>
+          </div>
+        </div>
 
-      <div class="nav-footer">
-        <button class="theme-toggle-button" @click="toggleTheme">
-          <el-icon v-if="theme === 'dark'"><Sunny /></el-icon>
-          <el-icon v-else><Moon /></el-icon>
-          <span>{{ theme === 'dark' ? '浅色模式' : '深色模式' }}</span>
-        </button>
-        <button class="logout-button" @click="handleLogout">
-          <el-icon><SwitchButton /></el-icon>
-          <span>退出登录</span>
-        </button>
+        <div class="footer-icon-actions">
+          <button
+            type="button"
+            class="icon-action-btn"
+            :title="theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+            @click="toggleTheme"
+          >
+            <el-icon v-if="theme === 'dark'"><Sunny /></el-icon>
+            <el-icon v-else><Moon /></el-icon>
+          </button>
+          <button
+            type="button"
+            class="icon-action-btn danger"
+            title="退出登录"
+            @click="handleLogout"
+          >
+            <el-icon><SwitchButton /></el-icon>
+          </button>
+        </div>
       </div>
     </aside>
 
-    <main class="app-main">
-      <div class="main-background">
-        <div class="gradient-orb orb-1"></div>
-        <div class="gradient-orb orb-2"></div>
-      </div>
+    <div class="workspace-main">
+      <header class="workspace-topbar">
+        <div class="topbar-left">
+          <button
+            type="button"
+            class="mobile-menu-trigger"
+            aria-label="打开导航菜单"
+            @click="mobileMenuOpen = true"
+          >
+            <el-icon><Menu /></el-icon>
+          </button>
 
-      <header class="page-header">
-        <div class="header-content">
-          <div class="header-text">
-            <div class="header-eyebrow">{{ eyebrow }}</div>
-            <h1 class="header-title">{{ title }}</h1>
-            <p class="header-subtitle">{{ subtitle }}</p>
+          <div class="topbar-titles">
+            <div class="topbar-title-row">
+              <h1 class="topbar-title">{{ title }}</h1>
+              <slot name="title-suffix" />
+            </div>
+            <p v-if="subtitle && !fullHeight" class="topbar-subtitle">{{ subtitle }}</p>
           </div>
-          <div class="header-actions">
-            <slot name="header-actions" />
-          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <slot name="header-actions" />
         </div>
       </header>
 
-      <div class="page-content">
-        <slot />
-      </div>
-    </main>
+      <main class="workspace-body" :class="{ 'body-full-height': fullHeight }">
+        <div :class="fullHeight ? 'workspace-canvas-full' : 'workspace-canvas'">
+          <slot />
+        </div>
+      </main>
+    </div>
+
+    <SessionDialog
+      v-model="quickDialogVisible"
+      :loading="creatingSession"
+      @submit="handleQuickCreateSession"
+    />
   </div>
 </template>
 
 <script setup>
-import { ChatDotRound, Collection, Download, SwitchButton, Sunny, Moon } from "@element-plus/icons-vue";
+import { ChatDotRound, Collection, Download, Menu, Moon, Plus, Sunny, SwitchButton } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { RouterLink, useRouter } from "vue-router";
+import { computed, onMounted, ref } from "vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 
-import { useAuthStore } from "../stores/auth";
+import { sessionsApi } from "../api/sessions";
 import { useTheme } from "../composables/useTheme";
+import { useAuthStore } from "../stores/auth";
 import { notifyError } from "../utils/error";
-
-const { theme, toggleTheme } = useTheme();
+import BrandLogo from "./BrandLogo.vue";
+import SessionDialog from "./SessionDialog.vue";
 
 defineProps({
   eyebrow: {
     type: String,
-    default: "Workspace",
+    default: "",
   },
   title: {
     type: String,
@@ -94,18 +171,67 @@ defineProps({
   },
   subtitle: {
     type: String,
-    required: true,
+    default: "",
+  },
+  fullHeight: {
+    type: Boolean,
+    default: false,
   },
 });
 
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const { theme, toggleTheme } = useTheme();
+
+const mobileMenuOpen = ref(false);
+const recentSessions = ref([]);
+const quickDialogVisible = ref(false);
+const creatingSession = ref(false);
+
+const activeSessionId = computed(() =>
+  route.name === "chat" ? Number(route.params.sessionId) : null
+);
 
 const navItems = [
-  { name: "import", label: "导入视频", icon: Download },
-  { name: "videos", label: "视频列表", icon: Collection },
-  { name: "sessions", label: "会话列表", icon: ChatDotRound },
+  { name: "videos", label: "视频资料库", icon: Collection },
+  { name: "import", label: "导入中心", icon: Download },
+  { name: "sessions", label: "全部会话", icon: ChatDotRound },
 ];
+
+onMounted(() => {
+  loadRecentSessions();
+});
+
+async function loadRecentSessions() {
+  if (!authStore.isAuthenticated) return;
+  try {
+    const page = await sessionsApi.page({ limit: 12 });
+    recentSessions.value = page.items || [];
+  } catch {
+    // 侧边栏快捷列表静默降级，不打断主视图
+  }
+}
+
+function openQuickSessionDialog() {
+  mobileMenuOpen.value = false;
+  quickDialogVisible.value = true;
+}
+
+async function handleQuickCreateSession(payload) {
+  creatingSession.value = true;
+  try {
+    const session = await sessionsApi.create(payload);
+    quickDialogVisible.value = false;
+    ElMessage.success("会话已创建");
+    await loadRecentSessions();
+    await router.push({ name: "chat", params: { sessionId: session.id } });
+  } catch (error) {
+    notifyError(error);
+  } finally {
+    creatingSession.value = false;
+  }
+}
 
 async function handleLogout() {
   try {
@@ -119,489 +245,445 @@ async function handleLogout() {
 </script>
 
 <style scoped>
-.app-shell {
-  display: flex;
+.workspace-shell {
+  display: grid;
+  grid-template-columns: var(--rb-sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
-  background: #0f1419;
+  background: var(--rb-bg);
 }
 
-:root[data-theme="light"] .app-shell {
-  background: #ffffff;
+.workspace-shell.is-full-height {
+  height: 100vh;
+  overflow: hidden;
 }
 
 /* Sidebar */
-.app-sidebar {
-  width: 280px;
-  background: rgba(26, 31, 46, 0.8);
-  backdrop-filter: blur(20px);
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  flex-direction: column;
-  padding: 1.5rem;
+.workspace-sidebar {
   position: sticky;
   top: 0;
-  height: 100vh;
-  overflow-y: auto;
-  transition: all 0.3s ease;
-}
-
-:root[data-theme="light"] .app-sidebar {
-  background: rgba(255, 255, 255, 0.9);
-  border-right-color: rgba(255, 107, 53, 0.14);
-}
-
-.nav-brand {
+  z-index: 30;
   display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 16px 12px;
+  background: var(--rb-sidebar-bg);
+  border-right: 1px solid var(--rb-border);
+  overflow: hidden;
+}
+
+.sidebar-top {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 6px 14px;
+  border-bottom: 1px solid var(--rb-border-soft);
+}
+
+.brand-link {
+  display: inline-flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 2rem;
-  text-decoration: none;
-  padding: 0.75rem;
-  border-radius: 12px;
-  transition: background 0.3s ease;
+  border-radius: 8px;
 }
 
-.nav-brand:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.nav-mark {
-  width: 48px;
-  height: 48px;
+.new-chat-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  border-radius: 12px;
-  font-weight: 700;
-  font-size: 1.25rem;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--rb-blue-border);
+  border-radius: 9px;
+  background: var(--rb-blue-soft);
+  color: var(--rb-blue);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.new-chat-btn:hover {
+  background: var(--rb-blue);
+  border-color: var(--rb-blue);
   color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 174, 236, 0.22);
+}
+
+.sidebar-section {
+  margin-top: 16px;
+  padding: 0 4px;
+}
+
+.sidebar-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  margin-bottom: 6px;
+}
+
+.sidebar-heading {
+  display: block;
+  padding: 0 8px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--rb-text-muted);
+  text-transform: uppercase;
+}
+
+.sidebar-heading-row .sidebar-heading {
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.sidebar-more-link {
+  font-size: 12px;
+  color: var(--rb-text-muted);
+  transition: color 0.15s ease;
+}
+
+.sidebar-more-link:hover {
+  color: var(--rb-blue);
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--rb-text-secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-nav-item:hover {
+  background: var(--rb-surface-hover);
+  color: var(--rb-text);
+}
+
+.sidebar-nav-item.active {
+  background: var(--rb-blue-soft);
+  color: var(--rb-blue);
+  font-weight: 600;
+}
+
+.nav-item-icon {
+  font-size: 16px;
+}
+
+/* Recent Sessions */
+.sidebar-sessions {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.recent-session-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+}
+
+.recent-session-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--rb-text-secondary);
+  font-size: 13px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.recent-session-item:hover {
+  background: var(--rb-surface-hover);
+  color: var(--rb-text);
+}
+
+.recent-session-item.active {
+  background: var(--rb-bg-subtle);
+  color: var(--rb-text);
+  font-weight: 600;
+}
+
+.session-scope-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
-.nav-brand-text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
+.session-scope-dot.single {
+  background: var(--rb-blue);
 }
 
-.nav-brand-text strong {
-  color: #ffffff;
-  font-size: 1.125rem;
-  font-weight: 600;
-  transition: color 0.3s ease;
+.session-scope-dot.all {
+  background: var(--rb-pink);
 }
 
-:root[data-theme="light"] .nav-brand-text strong {
-  color: #1a1f2e;
+.recent-session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.nav-brand-subtitle {
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 0.75rem;
-  transition: color 0.3s ease;
+.sidebar-empty-hint {
+  padding: 12px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--rb-text-muted);
 }
 
-:root[data-theme="light"] .nav-brand-subtitle {
-  color: #53657f;
-}
-
-.user-card {
+/* Sidebar Footer */
+.sidebar-footer {
+  margin-top: auto;
+  padding: 12px 6px 2px;
+  border-top: 1px solid var(--rb-border-soft);
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 1rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  margin-bottom: 1.5rem;
-  transition: all 0.3s ease;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-:root[data-theme="light"] .user-card {
-  background: rgba(255, 107, 53, 0.08);
-  border-color: rgba(255, 107, 53, 0.14);
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
 
 .user-avatar {
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  font-weight: 600;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--rb-blue) 0%, var(--rb-pink) 100%);
   color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
-.user-info {
+.user-meta {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   min-width: 0;
 }
 
 .user-name {
-  color: #ffffff;
-  font-size: 0.875rem;
+  font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
+  color: var(--rb-text);
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 0.3s ease;
+  white-space: nowrap;
 }
 
-:root[data-theme="light"] .user-name {
-  color: #1a1f2e;
+.user-badge {
+  font-size: 11px;
+  color: var(--rb-text-muted);
 }
 
-.user-status {
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 0.75rem;
-  transition: color 0.3s ease;
-}
-
-:root[data-theme="light"] .user-status {
-  color: #53657f;
-}
-
-.nav-links {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  flex: 1;
-}
-
-.nav-link {
+.footer-icon-actions {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.875rem 1rem;
-  color: rgba(255, 255, 255, 0.7);
-  text-decoration: none;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.icon-action-btn {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
   border-radius: 8px;
-  transition: all 0.3s ease;
-  font-size: 0.9375rem;
-}
-
-:root[data-theme="light"] .nav-link {
-  color: #53657f;
-}
-
-.nav-link:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #ffffff;
-}
-
-:root[data-theme="light"] .nav-link:hover {
-  background: rgba(255, 107, 53, 0.08);
-  color: #1a1f2e;
-}
-
-.nav-link.router-link-active {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.15) 0%, rgba(247, 147, 30, 0.15) 100%);
-  border: 1px solid rgba(255, 107, 53, 0.3);
-  color: #ff6b35;
-}
-
-:root[data-theme="light"] .nav-link.router-link-active {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.12) 0%, rgba(247, 147, 30, 0.12) 100%);
-  border-color: rgba(255, 107, 53, 0.3);
-}
-
-.nav-icon {
-  font-size: 1.25rem;
-}
-
-.nav-label {
-  font-weight: 500;
-}
-
-.nav-footer {
-  margin-top: auto;
-  padding-top: 1rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  transition: border-color 0.3s ease;
-}
-
-:root[data-theme="light"] .nav-footer {
-  border-top-color: rgba(255, 107, 53, 0.14);
-}
-
-.theme-toggle-button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.875rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 0.9375rem;
-  font-weight: 500;
+  background: transparent;
+  color: var(--rb-text-secondary);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.15s ease;
 }
 
-:root[data-theme="light"] .theme-toggle-button {
-  background: rgba(255, 107, 53, 0.05);
-  border-color: rgba(255, 107, 53, 0.14);
-  color: #53657f;
+.icon-action-btn:hover {
+  background: var(--rb-surface-hover);
+  color: var(--rb-text);
 }
 
-.theme-toggle-button:hover {
-  background: rgba(255, 107, 53, 0.1);
-  border-color: rgba(255, 107, 53, 0.3);
-  color: #ff6b35;
+.icon-action-btn.danger:hover {
+  background: var(--rb-danger-soft);
+  color: var(--rb-danger);
 }
 
-:root[data-theme="light"] .theme-toggle-button:hover {
-  background: rgba(255, 107, 53, 0.12);
-  color: #ff6b35;
-}
-
-.logout-button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.875rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 0.9375rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-:root[data-theme="light"] .logout-button {
-  background: rgba(255, 107, 53, 0.05);
-  border-color: rgba(255, 107, 53, 0.14);
-  color: #53657f;
-}
-
-.logout-button:hover {
-  background: rgba(255, 107, 53, 0.1);
-  border-color: rgba(255, 107, 53, 0.3);
-  color: #ff6b35;
-}
-
-:root[data-theme="light"] .logout-button:hover {
-  background: rgba(255, 107, 53, 0.12);
-  color: #ff6b35;
-}
-
-/* Main Content */
-.app-main {
-  flex: 1;
+/* Main Workspace */
+.workspace-main {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  position: relative;
+  min-height: 100vh;
+}
+
+.is-full-height .workspace-main {
+  height: 100vh;
   overflow: hidden;
 }
 
-.main-background {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.gradient-orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(120px);
-  opacity: 0.15;
-  animation: float 25s ease-in-out infinite;
-  transition: opacity 0.3s ease;
-}
-
-:root[data-theme="light"] .gradient-orb {
-  opacity: 0.08;
-}
-
-.orb-1 {
-  width: 600px;
-  height: 600px;
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  top: -200px;
-  right: -200px;
-}
-
-.orb-2 {
-  width: 500px;
-  height: 500px;
-  background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
-  bottom: -150px;
-  left: 50%;
-  animation-delay: 10s;
-}
-
-@keyframes float {
-  0%, 100% {
-    transform: translate(0, 0) scale(1);
-  }
-  33% {
-    transform: translate(50px, -50px) scale(1.1);
-  }
-  66% {
-    transform: translate(-30px, 30px) scale(0.9);
-  }
-}
-
-.page-header {
-  position: relative;
-  z-index: 1;
-  padding: 2rem 3rem;
-  background: rgba(26, 31, 46, 0.6);
-  backdrop-filter: blur(20px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  transition: all 0.3s ease;
-}
-
-:root[data-theme="light"] .page-header {
-  background: rgba(255, 255, 255, 0.7);
-  border-bottom-color: rgba(255, 107, 53, 0.14);
-}
-
-.header-content {
+.workspace-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 2rem;
+  gap: 16px;
+  min-height: 58px;
+  padding: 10px 24px;
+  background: var(--rb-header-bg);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--rb-border);
 }
 
-.header-text {
-  flex: 1;
-}
-
-.header-eyebrow {
-  display: inline-block;
-  padding: 0.375rem 0.75rem;
-  background: rgba(255, 107, 53, 0.1);
-  border: 1px solid rgba(255, 107, 53, 0.3);
-  border-radius: 50px;
-  font-size: 0.75rem;
-  color: #ff6b35;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 1rem;
-}
-
-.header-title {
-  font-size: 2.5rem;
-  font-weight: 700;
-  color: #ffffff;
-  margin-bottom: 0.5rem;
-  line-height: 1.2;
-  transition: color 0.3s ease;
-}
-
-:root[data-theme="light"] .header-title {
-  color: #1a1f2e;
-}
-
-.header-subtitle {
-  font-size: 1.125rem;
-  color: rgba(255, 255, 255, 0.7);
-  line-height: 1.5;
-  max-width: 600px;
-  transition: color 0.3s ease;
-}
-
-:root[data-theme="light"] .header-subtitle {
-  color: #53657f;
-}
-
-.header-actions {
+.topbar-left {
   display: flex;
-  gap: 0.75rem;
   align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
-.page-content {
-  position: relative;
-  z-index: 1;
+.mobile-menu-trigger {
+  display: none;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--rb-border);
+  border-radius: 8px;
+  background: var(--rb-surface);
+  color: var(--rb-text);
+  cursor: pointer;
+}
+
+.topbar-titles {
+  min-width: 0;
+}
+
+.topbar-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topbar-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--rb-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-subtitle {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--rb-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.workspace-body {
   flex: 1;
-  padding: 2rem 3rem;
-  overflow-y: auto;
-  background: transparent;
-  transition: background-color 0.3s ease;
+  padding: 20px 24px 32px;
 }
 
-:root[data-theme="light"] .page-content {
-  background: transparent;
+.workspace-canvas {
+  max-width: 1280px;
+  margin: 0 auto;
 }
 
-/* Element Plus Overrides */
-.page-content :deep(.el-button--primary) {
-  background: linear-gradient(135deg, #ff6b35 0%, #f7931e 100%);
-  border: none;
+.workspace-body.body-full-height {
+  padding: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.page-content :deep(.el-button--primary:hover) {
-  background: linear-gradient(135deg, #ff7a45 0%, #ffa02e 100%);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(255, 107, 53, 0.3);
+.workspace-canvas-full {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-/* Responsive */
-@media (max-width: 1024px) {
-  .app-sidebar {
-    width: 240px;
-  }
-
-  .page-header {
-    padding: 1.5rem 2rem;
-  }
-
-  .page-content {
-    padding: 1.5rem 2rem;
-  }
-
-  .header-title {
-    font-size: 2rem;
-  }
+.sidebar-backdrop {
+  display: none;
 }
 
-@media (max-width: 768px) {
-  .app-shell {
-    flex-direction: column;
+@media (max-width: 900px) {
+  .workspace-shell {
+    grid-template-columns: 1fr;
   }
 
-  .app-sidebar {
-    width: 100%;
-    height: auto;
-    position: static;
-    border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  .workspace-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 272px;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    box-shadow: var(--rb-shadow-lg);
   }
 
-  .page-header {
-    padding: 1.5rem;
+  .workspace-sidebar.is-open {
+    transform: translateX(0);
   }
 
-  .page-content {
-    padding: 1.5rem;
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: rgba(15, 17, 21, 0.45);
   }
 
-  .header-content {
-    flex-direction: column;
+  .mobile-menu-trigger {
+    display: grid;
   }
 
-  .header-title {
-    font-size: 1.75rem;
+  .workspace-topbar {
+    padding: 10px 16px;
+  }
+
+  .workspace-body {
+    padding: 16px;
   }
 }
 </style>

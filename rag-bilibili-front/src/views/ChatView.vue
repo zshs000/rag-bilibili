@@ -1,135 +1,168 @@
 <template>
   <AppShell
-    eyebrow="Streaming Chat"
-    title="检索增强问答"
-    subtitle="围绕当前会话持续提问。系统会结合你导入的内容逐步生成回答，你可以继续追问细节、总结观点或回顾重点。"
+    :title="session?.videoTitle || '全部视频知识库'"
+    full-height
   >
-    <template #header-actions>
-      <div class="toolbar">
-        <el-button @click="reloadSession" :loading="loading" :disabled="streaming">刷新会话</el-button>
-        <RouterLink to="/sessions">
-          <el-button>返回会话列表</el-button>
-        </RouterLink>
-      </div>
+    <template #title-suffix>
+      <StatusPill
+        v-if="session"
+        :label="session.sessionType === 'SINGLE_VIDEO' ? '单视频精读' : '全库检索'"
+        :tone="session.sessionType === 'SINGLE_VIDEO' ? 'primary' : 'pink'"
+      />
+      <StatusPill
+        v-if="streaming"
+        label="流式生成中"
+        tone="warning"
+      />
     </template>
 
-    <div class="page-grid">
-      <section class="surface span-8 card-section">
-        <div class="card-header">
-          <div>
-            <div class="eyebrow">Conversation</div>
-            <h2>{{ session?.videoTitle || "全部视频知识库" }}</h2>
-            <p class="card-caption">
+    <template #header-actions>
+      <el-button size="small" :loading="loading" :disabled="streaming" @click="reloadSession">
+        刷新对话
+      </el-button>
+      <RouterLink to="/sessions">
+        <el-button size="small">会话管理</el-button>
+      </RouterLink>
+    </template>
+
+    <div class="chat-workspace">
+      <!-- Scrollable Conversation Area -->
+      <div ref="streamContainerRef" class="chat-scroll-area">
+        <div class="chat-column">
+          <el-alert
+            v-if="inlineError"
+            class="alert-inline"
+            type="error"
+            :title="inlineError"
+            show-icon
+            role="alert"
+          />
+
+          <div v-if="hasMoreHistory" class="history-load-row">
+            <el-button
+              size="small"
+              round
+              :loading="loadingHistory"
+              :disabled="loading || streaming"
+              @click="loadEarlierMessages"
+            >
+              加载更早历史消息
+            </el-button>
+          </div>
+
+          <!-- Messages -->
+          <div v-if="messages.length" class="chat-turns">
+            <div
+              v-for="message in messages"
+              :key="message.localKey"
+              class="chat-turn"
+              :class="message.role === 'USER' ? 'turn-user' : 'turn-assistant'"
+            >
+              <template v-if="message.role === 'USER'">
+                <div class="user-bubble-wrap">
+                  <div class="user-bubble">{{ message.content || "..." }}</div>
+                  <span class="turn-time">{{ formatDateTime(message.createTime) }}</span>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="assistant-avatar" aria-hidden="true">AI</div>
+                <div class="assistant-card">
+                  <div class="assistant-meta">
+                    <span class="assistant-name">RAG 知识助手</span>
+                    <span class="turn-time">{{ formatDateTime(message.createTime) }}</span>
+                  </div>
+
+                  <div v-if="!message.content && streaming" class="typing-indicator" aria-label="正在思考">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <MarkdownContent
+                    v-else
+                    :content="message.content || '...'"
+                    :sources="message.sources || []"
+                  />
+
+                  <MessageSources :sources="message.sources || []" />
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Empty Welcome State with Quick Starter Prompts -->
+          <div v-else class="chat-welcome">
+            <div class="welcome-badge">
+              {{ session?.sessionType === "SINGLE_VIDEO" ? "单视频深度精读" : "跨视频全库综合问答" }}
+            </div>
+            <h2>{{ session?.videoTitle || "向你导入的全部 B 站视频提问" }}</h2>
+            <p>
               {{
                 session?.sessionType === "SINGLE_VIDEO"
-                  ? "当前仅检索指定视频的字幕分片。"
-                  : "当前检索当前用户全部已导入视频。"
+                  ? "当前检索范围已锁定该视频，适合拆解核心观点、梳理步骤或定位具体细节。"
+                  : "当前检索范围覆盖你已入库的全部视频，适合跨视频对比观点、汇总笔记。"
               }}
             </p>
-          </div>
-          <StatusPill :label="streaming ? '生成中' : '可提问'" :tone="streaming ? 'warning' : 'success'" />
-        </div>
 
-        <el-alert
-          v-if="inlineError"
-          class="alert-inline"
-          type="error"
-          :title="inlineError"
-          show-icon
-          role="alert"
-        />
-
-        <div v-if="hasMoreHistory" class="toolbar history-toolbar">
-          <el-button :loading="loadingHistory" :disabled="loading || streaming" @click="loadEarlierMessages">加载更早消息</el-button>
-        </div>
-
-        <div v-if="messages.length" class="message-list">
-          <article v-for="message in messages" :key="message.localKey" class="surface-strong message-item">
-            <div class="list-card-top">
-              <StatusPill :label="roleMeta(message.role).label" :tone="roleMeta(message.role).tone" />
-              <span class="muted">{{ formatDateTime(message.createTime) }}</span>
-            </div>
-            <MarkdownContent
-              v-if="message.role === 'ASSISTANT'"
-              :content="message.content || '...'"
-              :sources="message.sources || []"
-              class="message-content"
-            />
-            <p v-else class="message-content">{{ message.content || "..." }}</p>
-            <MessageSources
-              v-if="message.role === 'ASSISTANT'"
-              :sources="message.sources || []"
-            />
-          </article>
-        </div>
-
-        <EmptyState
-          v-else
-          badge="CHAT"
-          title="还没有消息"
-          description="先提出一个你真正关心的问题，例如视频核心观点、实现步骤、删除规则或知识总结。"
-        />
-
-        <div class="surface-strong card-section top-gap">
-          <div class="card-header">
-            <div>
-              <div class="eyebrow">Composer</div>
-              <h3>发送问题</h3>
-              <p class="card-caption">建议一次只问一个重点问题，回答会更聚焦，也更方便继续追问。</p>
-            </div>
-            <div class="toolbar">
-              <el-button v-if="streaming" type="danger" plain @click="abortStream">停止生成</el-button>
-            </div>
-          </div>
-
-          <el-form @submit.prevent="sendMessage">
-            <el-form-item label="问题内容">
-              <el-input
-                v-model.trim="draft"
-                type="textarea"
-                :rows="5"
-                resize="none"
-                maxlength="2000"
-                show-word-limit
-                placeholder="例如：这个视频讲了什么？"
-              />
-            </el-form-item>
-            <div class="toolbar">
-              <el-button type="primary" :loading="streaming" :disabled="loading || loadingHistory" @click="sendMessage">开始提问</el-button>
-            </div>
-          </el-form>
-        </div>
-      </section>
-
-      <section class="surface span-4 card-section">
-        <div class="card-header">
-          <div>
-            <div class="eyebrow">Session Meta</div>
-            <h2>会话信息</h2>
-          </div>
-        </div>
-
-        <div v-if="session" class="stack">
-          <div class="surface-strong card-section">
-            <div class="eyebrow">使用说明</div>
-            <div class="stack">
-              <div><strong>问答范围：</strong>{{ session.sessionType === "SINGLE_VIDEO" ? "单个视频" : "全部视频" }}</div>
-              <div><strong>视频标题：</strong>{{ session.videoTitle || "全部视频知识库" }}</div>
-              <div><strong>创建时间：</strong>{{ formatDateTime(session.createTime) }}</div>
-            </div>
-          </div>
-
-          <div class="surface-strong card-section">
-            <div class="eyebrow">提问建议</div>
-            <div class="stack top-gap">
-              <div>先问“这个视频主要讲了什么”，快速了解大意。</div>
-              <div>再问“有哪些关键步骤、限制或删除规则”，补齐细节。</div>
-              <div>如果是全视频会话，适合做横向对比和总结归纳。</div>
-              <div>回答不够聚焦时，可以换成更短、更具体的问题。</div>
+            <div class="starter-grid">
+              <button
+                v-for="prompt in starterPrompts"
+                :key="prompt.title"
+                type="button"
+                class="starter-chip"
+                @click="useStarterPrompt(prompt.text)"
+              >
+                <strong>{{ prompt.title }}</strong>
+                <span>{{ prompt.text }}</span>
+              </button>
             </div>
           </div>
         </div>
-      </section>
+      </div>
+
+      <!-- Pinned Bottom Composer -->
+      <div class="chat-composer-dock">
+        <form class="composer-box" @submit.prevent="sendMessage">
+          <textarea
+            v-model="draft"
+            class="composer-textarea"
+            rows="2"
+            maxlength="2000"
+            :disabled="loading || loadingHistory"
+            placeholder="输入你的问题，按 Enter 发送，Shift + Enter 换行…"
+            @keydown="handleComposerKeydown"
+          />
+
+          <div class="composer-toolbar">
+            <div class="composer-hints">
+              <span class="char-counter">{{ draft.length }} / 2000</span>
+              <span class="hint-sep">·</span>
+              <span class="hint-text">回答引用标号支持点击空降 B 站原视频</span>
+            </div>
+
+            <div class="composer-actions">
+              <el-button
+                v-if="streaming"
+                type="danger"
+                size="small"
+                plain
+                @click="abortStream"
+              >
+                停止生成
+              </el-button>
+              <el-button
+                type="primary"
+                size="small"
+                :loading="streaming"
+                :disabled="loading || loadingHistory || !draft.trim()"
+                @click="sendMessage"
+              >
+                发送提问
+              </el-button>
+            </div>
+          </div>
+        </form>
+      </div>
     </div>
   </AppShell>
 </template>
@@ -140,10 +173,9 @@ import { onBeforeUnmount, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
 import AppShell from "../components/AppShell.vue";
-import EmptyState from "../components/EmptyState.vue";
-import StatusPill from "../components/StatusPill.vue";
 import MarkdownContent from "../components/MarkdownContent.vue";
 import MessageSources from "../components/MessageSources.vue";
+import StatusPill from "../components/StatusPill.vue";
 import { messagesApi } from "../api/messages";
 import { sessionsApi } from "../api/sessions";
 import { MESSAGE_ROLE_META } from "../constants/options";
@@ -164,9 +196,17 @@ const hasMoreHistory = ref(false);
 const streaming = ref(false);
 const inlineError = ref("");
 const draft = ref("");
+const streamContainerRef = ref(null);
 let activeStream = null;
 let historyRequestVersion = 0;
 let disposed = false;
+
+const starterPrompts = [
+  { title: "总结核心脉络", text: "请帮我总结主要内容、核心结论与整体脉络。" },
+  { title: "提炼关键步骤", text: "这里面提到了哪些关键实现步骤、方法或操作流程？" },
+  { title: "梳理避坑与限制", text: "内容中有没有强调需要注意的限制条件、常见问题或避坑建议？" },
+  { title: "定位高价值片段", text: "有哪些最值得重点回看的核心观点或案例？请附上对应来源。" },
+];
 
 loadSession();
 
@@ -175,6 +215,26 @@ onBeforeUnmount(() => {
   historyRequestVersion += 1;
   abortStream();
 });
+
+function scrollToBottom() {
+  if (!streamContainerRef.value) return;
+  setTimeout(() => {
+    if (streamContainerRef.value) {
+      streamContainerRef.value.scrollTop = streamContainerRef.value.scrollHeight;
+    }
+  }, 24);
+}
+
+function useStarterPrompt(text) {
+  draft.value = text;
+}
+
+function handleComposerKeydown(event) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    sendMessage();
+  }
+}
 
 function roleMeta(role) {
   return MESSAGE_ROLE_META[role] || { label: role || "UNKNOWN", tone: "warning" };
@@ -221,6 +281,7 @@ async function loadSession() {
     messages.value = messagePage.items.map((item) => withLocalKey(item));
     historyCursor.value = messagePage.nextCursor;
     hasMoreHistory.value = messagePage.hasMore;
+    scrollToBottom();
   } catch (error) {
     if (disposed || version !== historyRequestVersion) return;
     inlineError.value = notifyError(error).message;
@@ -278,6 +339,7 @@ function flushPendingAssistantContent(stream) {
     content: `${current.content || ""}${stream.pendingDelta}`,
   }));
   stream.pendingDelta = "";
+  scrollToBottom();
 }
 
 function scheduleAssistantContent(stream, delta) {
@@ -316,6 +378,7 @@ async function sendMessage() {
   });
 
   messages.value.push(userMessage, assistantMessage);
+  scrollToBottom();
   streaming.value = true;
   const stream = {
     controller: new AbortController(),
@@ -359,6 +422,7 @@ async function sendMessage() {
             content: payload.fullContent ?? current.content,
             sources: payload.sources || current.sources || [],
           }));
+          scrollToBottom();
           logger.info("chat", "收到 end 事件", payload);
         },
         error(payload) {
@@ -418,12 +482,291 @@ async function sendMessage() {
 </script>
 
 <style scoped>
-.history-toolbar {
-  margin-bottom: 16px;
+.chat-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--rb-bg);
 }
 
-.message-content {
+.chat-scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 20px 16px;
+}
+
+.chat-column {
+  max-width: 840px;
+  margin: 0 auto;
+}
+
+.history-load-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.chat-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.chat-turn {
+  display: flex;
+  gap: 12px;
+}
+
+.turn-user {
+  justify-content: flex-end;
+}
+
+.user-bubble-wrap {
+  max-width: 78%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.user-bubble {
+  padding: 11px 16px;
+  border-radius: 16px 4px 16px 16px;
+  background: var(--rb-blue);
+  color: #ffffff;
+  font-size: 14.5px;
+  line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
+  box-shadow: 0 2px 8px rgba(0, 174, 236, 0.18);
+}
+
+.turn-assistant {
+  align-items: flex-start;
+}
+
+.assistant-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--rb-blue) 0%, var(--rb-pink) 100%);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.assistant-card {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
+  border-radius: 4px 16px 16px 16px;
+  background: var(--rb-surface);
+  border: 1px solid var(--rb-border);
+  box-shadow: var(--rb-shadow-xs);
+}
+
+.assistant-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.assistant-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--rb-text);
+}
+
+.turn-time {
+  font-size: 11.5px;
+  color: var(--rb-text-muted);
+}
+
+/* Typing Dots */
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px;
+}
+
+.typing-indicator span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rb-blue);
+  animation: pulseDot 1.2s infinite ease-in-out;
+}
+
+.typing-indicator span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.typing-indicator span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes pulseDot {
+  0%, 80%, 100% { opacity: 0.28; transform: scale(0.85); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+
+/* Welcome Empty State */
+.chat-welcome {
+  padding: 44px 16px 24px;
+  text-align: center;
+}
+
+.welcome-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--rb-blue-soft);
+  color: var(--rb-blue);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+.chat-welcome h2 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 750;
+  color: var(--rb-text);
+}
+
+.chat-welcome p {
+  max-width: 560px;
+  margin: 0 auto 28px;
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--rb-text-secondary);
+}
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+
+.starter-chip {
+  padding: 13px 15px;
+  border-radius: 11px;
+  background: var(--rb-surface);
+  border: 1px solid var(--rb-border);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.starter-chip:hover {
+  border-color: var(--rb-blue);
+  box-shadow: var(--rb-shadow-xs);
+  transform: translateY(-1px);
+}
+
+.starter-chip strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rb-text);
+}
+
+.starter-chip span {
+  font-size: 12px;
+  color: var(--rb-text-secondary);
+  line-height: 1.45;
+}
+
+/* Composer Dock */
+.chat-composer-dock {
+  padding: 10px 20px 18px;
+  background: linear-gradient(180deg, transparent 0%, var(--rb-bg) 28%);
+}
+
+.composer-box {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 12px 14px 10px;
+  border-radius: 14px;
+  background: var(--rb-surface);
+  border: 1px solid var(--rb-border);
+  box-shadow: var(--rb-shadow-sm);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.composer-box:focus-within {
+  border-color: var(--rb-blue);
+  box-shadow: 0 0 0 3px var(--rb-blue-soft), var(--rb-shadow-sm);
+}
+
+.composer-textarea {
+  width: 100%;
+  min-height: 46px;
+  max-height: 160px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--rb-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.composer-textarea::placeholder {
+  color: var(--rb-text-muted);
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rb-border-soft);
+}
+
+.composer-hints {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--rb-text-muted);
+}
+
+.char-counter {
+  font-family: var(--rb-font-mono);
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .starter-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .user-bubble-wrap {
+    max-width: 90%;
+  }
+
+  .hint-sep,
+  .hint-text {
+    display: none;
+  }
 }
 </style>

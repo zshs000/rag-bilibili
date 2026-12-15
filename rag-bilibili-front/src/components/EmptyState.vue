@@ -1,9 +1,11 @@
 <template>
-  <div class="empty-block surface-strong">
-    <StatusPill :label="badge" tone="warning" />
+  <div class="empty-block">
+    <StatusPill :label="badge" tone="primary" />
     <h3>{{ title }}</h3>
     <p>{{ description }}</p>
-    <slot />
+    <div v-if="$slots.default" class="empty-actions">
+      <slot />
+    </div>
   </div>
 </template>
 
@@ -25,3 +27,9 @@ defineProps({
   },
 });
 </script>
+
+<style scoped>
+.empty-actions {
+  margin-top: 6px;
+}
+</style>
