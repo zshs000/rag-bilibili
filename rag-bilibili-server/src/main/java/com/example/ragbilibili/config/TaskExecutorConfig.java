@@ -31,8 +31,8 @@ public class TaskExecutorConfig {
         // 线程名称前缀
         executor.setThreadNamePrefix("chat-async-");
 
-        // 拒绝策略：由调用线程处理
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        // 拒绝策略：立即失败，避免调用线程执行检索和模型请求。
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
 
         // 等待所有任务完成后再关闭线程池
         executor.setWaitForTasksToCompleteOnShutdown(true);
