@@ -1,6 +1,7 @@
 package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.dto.request.CreateVideoImportBatchRequest;
+import com.example.ragbilibili.dto.request.RetryVideoImportBatchRequest;
 import com.example.ragbilibili.dto.response.VideoImportBatchResponse;
 import com.example.ragbilibili.dto.response.VideoImportItemResponse;
 import com.example.ragbilibili.entity.VideoImportBatch;
@@ -69,9 +70,14 @@ public class VideoImportBatchServiceImpl implements VideoImportBatchService {
     }
 
     @Override
-    public VideoImportBatchResponse retryFailed(Long batchId, Long userId) {
-        requireOwnedBatch(batchId, userId);
-        if (txService.retryFailed(batchId) > 0) {
+    public VideoImportBatchResponse retryFailed(Long batchId, Long userId, RetryVideoImportBatchRequest request) {
+        VideoImportBatch batch = requireOwnedBatch(batchId, userId);
+        if (batch.getFailedCount() == 0) {
+            return getBatch(batchId, userId);
+        }
+        String ciphertext = request == null ? null : credentialCipher.encrypt(new BatchImportCredentials(
+                request.getSessdata(), request.getBiliJct(), request.getBuvid3()));
+        if (txService.retryFailed(batchId, ciphertext) > 0) {
             scheduler.dispatch();
         }
         return getBatch(batchId, userId);

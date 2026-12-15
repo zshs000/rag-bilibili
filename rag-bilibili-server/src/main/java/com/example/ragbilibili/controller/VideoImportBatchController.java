@@ -3,6 +3,7 @@ package com.example.ragbilibili.controller;
 import com.example.ragbilibili.auth.AuthSessionManager;
 import com.example.ragbilibili.common.Result;
 import com.example.ragbilibili.dto.request.CreateVideoImportBatchRequest;
+import com.example.ragbilibili.dto.request.RetryVideoImportBatchRequest;
 import com.example.ragbilibili.dto.response.VideoImportBatchResponse;
 import com.example.ragbilibili.service.VideoImportBatchService;
 import jakarta.validation.Valid;
@@ -38,7 +39,8 @@ public class VideoImportBatchController {
     }
 
     @PostMapping("/{id}/retry-failed")
-    public Result<VideoImportBatchResponse> retryFailed(@PathVariable Long id) {
-        return Result.success(service.retryFailed(id, authSessionManager.currentUserId()));
+    public Result<VideoImportBatchResponse> retryFailed(@PathVariable Long id,
+            @Valid @RequestBody(required = false) RetryVideoImportBatchRequest request) {
+        return Result.success(service.retryFailed(id, authSessionManager.currentUserId(), request));
     }
 }

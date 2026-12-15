@@ -7,6 +7,7 @@ import com.example.ragbilibili.enums.VideoImportBatchStatus;
 import com.example.ragbilibili.enums.VideoImportItemStatus;
 import com.example.ragbilibili.enums.VideoStatus;
 import com.example.ragbilibili.exception.BusinessException;
+import com.example.ragbilibili.exception.ErrorCode;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
@@ -23,6 +24,7 @@ import java.util.Set;
 
 @Service
 public class VideoImportBatchTxService {
+    static final int CREDENTIAL_TTL_MINUTES = 30;
     @Autowired private VideoImportBatchMapper batchMapper;
     @Autowired private VideoImportItemMapper itemMapper;
     @Autowired private VideoMapper videoMapper;
@@ -41,6 +43,7 @@ public class VideoImportBatchTxService {
         batch.setSkippedCount(0);
         batch.setFailedCount(0);
         batch.setCredentialsCiphertext(credentialsCiphertext);
+        batch.setCredentialsExpireTime(now.plusMinutes(CREDENTIAL_TTL_MINUTES));
         batch.setCreateTime(now);
         batch.setUpdateTime(now);
         batchMapper.insert(batch);
@@ -87,9 +90,18 @@ public class VideoImportBatchTxService {
     }
 
     @Transactional
-    public int retryFailed(Long batchId) {
+    public int retryFailed(Long batchId, String ciphertext) {
         int updated = itemMapper.resetFailedByBatchId(batchId);
         if (updated > 0) {
+            // 和明细完成路径一样先锁明细、再锁批次；失败时事务回滚已重置的明细。
+            VideoImportBatch batch = batchMapper.selectByIdForUpdate(batchId);
+            LocalDateTime now = LocalDateTime.now();
+            if (ciphertext == null && !batch.hasUsableCredentials(now)) {
+                throw new BusinessException(ErrorCode.VIDEO_IMPORT_CREDENTIAL_EXPIRED);
+            }
+            if (ciphertext != null) {
+                batchMapper.updateCredentials(batchId, ciphertext, now.plusMinutes(CREDENTIAL_TTL_MINUTES));
+            }
             batchMapper.refreshSummary(batchId);
         }
         return updated;
@@ -153,6 +165,10 @@ public class VideoImportBatchTxService {
 
     public boolean hasQueuedItems() {
         return itemMapper.selectNextQueued() != null;
+    }
+
+    public void clearExpiredCredentials() {
+        batchMapper.clearExpiredCredentials(LocalDateTime.now());
     }
 
     private void refreshAndClearCompleted(Long batchId) {

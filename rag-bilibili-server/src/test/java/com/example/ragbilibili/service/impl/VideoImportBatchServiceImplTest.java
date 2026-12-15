@@ -1,6 +1,7 @@
 package com.example.ragbilibili.service.impl;
 
 import com.example.ragbilibili.dto.request.CreateVideoImportBatchRequest;
+import com.example.ragbilibili.dto.request.RetryVideoImportBatchRequest;
 import com.example.ragbilibili.entity.VideoImportBatch;
 import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
@@ -91,14 +92,45 @@ class VideoImportBatchServiceImplTest {
 
     @Test
     void retriesOnlyFailedItemsAndSchedulesWork() {
-        when(batchMapper.selectByIdAndUserId(10L, 7L)).thenReturn(batch(10L, 7L));
-        when(txService.retryFailed(10L)).thenReturn(2);
+        VideoImportBatch failed = batch(10L, 7L);
+        failed.setFailedCount(2);
+        when(batchMapper.selectByIdAndUserId(10L, 7L)).thenReturn(failed);
+        when(txService.retryFailed(10L, null)).thenReturn(2);
         when(itemMapper.selectByBatchId(10L)).thenReturn(Collections.emptyList());
 
-        service.retryFailed(10L, 7L);
+        service.retryFailed(10L, 7L, null);
 
-        verify(txService).retryFailed(10L);
+        verify(txService).retryFailed(10L, null);
         verify(scheduler).dispatch();
+    }
+
+    @Test
+    void encryptsNewCredentialsWhenRetryingFailedItems() {
+        VideoImportBatch failed = batch(10L, 7L);
+        failed.setFailedCount(1);
+        when(batchMapper.selectByIdAndUserId(10L, 7L)).thenReturn(failed);
+        when(credentialCipher.encrypt(any())).thenReturn("new-ciphertext");
+        when(txService.retryFailed(10L, "new-ciphertext")).thenReturn(1);
+        RetryVideoImportBatchRequest request = new RetryVideoImportBatchRequest();
+        request.setSessdata("new-sess");
+        request.setBiliJct("new-csrf");
+        request.setBuvid3("new-buvid");
+
+        service.retryFailed(10L, 7L, request);
+
+        verify(txService).retryFailed(10L, "new-ciphertext");
+        verify(scheduler).dispatch();
+    }
+
+    @Test
+    void doesNotSaveCredentialsWhenBatchHasNoFailedItems() {
+        when(batchMapper.selectByIdAndUserId(10L, 7L)).thenReturn(batch(10L, 7L));
+
+        service.retryFailed(10L, 7L, new RetryVideoImportBatchRequest());
+
+        verify(credentialCipher, never()).encrypt(any());
+        verify(txService, never()).retryFailed(any(), any());
+        verify(scheduler, never()).dispatch();
     }
 
     private CreateVideoImportBatchRequest request(List<String> inputs) {

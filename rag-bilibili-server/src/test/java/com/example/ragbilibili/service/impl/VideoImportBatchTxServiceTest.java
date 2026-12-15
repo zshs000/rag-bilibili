@@ -3,6 +3,7 @@ package com.example.ragbilibili.service.impl;
 import com.example.ragbilibili.entity.VideoImportBatch;
 import com.example.ragbilibili.entity.VideoImportItem;
 import com.example.ragbilibili.entity.Video;
+import com.example.ragbilibili.exception.BusinessException;
 import com.example.ragbilibili.mapper.VideoImportBatchMapper;
 import com.example.ragbilibili.mapper.VideoImportItemMapper;
 import com.example.ragbilibili.mapper.VideoMapper;
@@ -15,8 +16,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -54,6 +57,63 @@ class VideoImportBatchTxServiceTest {
                 .containsExactly("SKIPPED", "FAILED");
         assertThat(itemCaptor.getAllValues().get(1).getFailReason()).isEqualTo("无法解析 BV 号");
         verify(batchMapper).refreshSummary(10L);
+        ArgumentCaptor<VideoImportBatch> batchCaptor = ArgumentCaptor.forClass(VideoImportBatch.class);
+        verify(batchMapper).insert(batchCaptor.capture());
+        assertThat(batchCaptor.getValue().getCredentialsExpireTime())
+                .isEqualTo(batchCaptor.getValue().getCreateTime().plusMinutes(30));
+    }
+
+    @Test
+    void retriesWithUnexpiredCredentialsWithoutExtendingExpiry() {
+        when(itemMapper.resetFailedByBatchId(10L)).thenReturn(1);
+        VideoImportBatch batch = batchWithCredentials(LocalDateTime.now().plusMinutes(5));
+        when(batchMapper.selectByIdForUpdate(10L)).thenReturn(batch);
+
+        assertThat(service.retryFailed(10L, null)).isEqualTo(1);
+
+        verify(batchMapper, never()).updateCredentials(any(), any(), any());
+        verify(batchMapper).refreshSummary(10L);
+    }
+
+    @Test
+    void expiredRetryRaisesCredentialError() {
+        when(itemMapper.resetFailedByBatchId(10L)).thenReturn(1);
+        when(batchMapper.selectByIdForUpdate(10L))
+                .thenReturn(batchWithCredentials(LocalDateTime.now().minusMinutes(1)));
+
+        assertThatThrownBy(() -> service.retryFailed(10L, null))
+                .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(2012);
+
+        verify(batchMapper, never()).refreshSummary(any());
+        verify(batchMapper, never()).updateCredentials(any(), any(), any());
+    }
+
+    @Test
+    void newRetryCredentialsReplaceExpiredCiphertextForThirtyMinutes() {
+        when(itemMapper.resetFailedByBatchId(10L)).thenReturn(1);
+        when(batchMapper.selectByIdForUpdate(10L))
+                .thenReturn(batchWithCredentials(LocalDateTime.now().minusMinutes(1)));
+        LocalDateTime before = LocalDateTime.now();
+
+        assertThat(service.retryFailed(10L, "new-ciphertext")).isEqualTo(1);
+
+        ArgumentCaptor<LocalDateTime> expiry = ArgumentCaptor.forClass(LocalDateTime.class);
+        var order = inOrder(itemMapper, batchMapper);
+        order.verify(itemMapper).resetFailedByBatchId(10L);
+        order.verify(batchMapper).selectByIdForUpdate(10L);
+        order.verify(batchMapper).updateCredentials(org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq("new-ciphertext"), expiry.capture());
+        assertThat(expiry.getValue()).isBetween(before.plusMinutes(30), LocalDateTime.now().plusMinutes(30));
+        verify(batchMapper).refreshSummary(10L);
+    }
+
+    @Test
+    void clearedCredentialsRequireNewCredentialsForRetry() {
+        when(itemMapper.resetFailedByBatchId(10L)).thenReturn(1);
+        when(batchMapper.selectByIdForUpdate(10L)).thenReturn(new VideoImportBatch());
+
+        assertThatThrownBy(() -> service.retryFailed(10L, null))
+                .isInstanceOf(BusinessException.class).extracting("code").isEqualTo(2012);
     }
 
     @Test
@@ -189,5 +249,12 @@ class VideoImportBatchTxServiceTest {
         assertThat(service.completeIfAlreadyImported(item)).isFalse();
 
         verify(itemMapper, never()).markSucceeded(any(), any(), any());
+    }
+
+    private VideoImportBatch batchWithCredentials(LocalDateTime expireTime) {
+        VideoImportBatch batch = new VideoImportBatch();
+        batch.setCredentialsCiphertext("ciphertext");
+        batch.setCredentialsExpireTime(expireTime);
+        return batch;
     }
 }

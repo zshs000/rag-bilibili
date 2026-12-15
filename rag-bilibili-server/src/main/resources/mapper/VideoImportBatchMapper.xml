@@ -13,26 +13,32 @@
         <result column="skipped_count" property="skippedCount"/>
         <result column="failed_count" property="failedCount"/>
         <result column="credentials_ciphertext" property="credentialsCiphertext"/>
+        <result column="credentials_expire_time" property="credentialsExpireTime"/>
         <result column="create_time" property="createTime"/>
         <result column="update_time" property="updateTime"/>
         <result column="finish_time" property="finishTime"/>
     </resultMap>
 
     <sql id="columns">id, user_id, status, total_count, queued_count, running_count,
-        succeeded_count, skipped_count, failed_count, credentials_ciphertext,
+        succeeded_count, skipped_count, failed_count, credentials_ciphertext, credentials_expire_time,
         create_time, update_time, finish_time</sql>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO video_import_batch
         (user_id, status, total_count, queued_count, running_count, succeeded_count,
-         skipped_count, failed_count, credentials_ciphertext, create_time, update_time, finish_time)
+         skipped_count, failed_count, credentials_ciphertext, credentials_expire_time,
+         create_time, update_time, finish_time)
         VALUES (#{userId}, #{status}, #{totalCount}, #{queuedCount}, #{runningCount},
-                #{succeededCount}, #{skippedCount}, #{failedCount}, #{credentialsCiphertext},
+                #{succeededCount}, #{skippedCount}, #{failedCount}, #{credentialsCiphertext}, #{credentialsExpireTime},
                 #{createTime}, #{updateTime}, #{finishTime})
     </insert>
 
     <select id="selectById" resultMap="BaseResultMap">
         SELECT <include refid="columns"/> FROM video_import_batch WHERE id = #{id}
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="BaseResultMap">
+        SELECT <include refid="columns"/> FROM video_import_batch WHERE id = #{id} FOR UPDATE
     </select>
 
     <select id="selectByIdAndUserId" resultMap="BaseResultMap">
@@ -68,8 +74,22 @@
     </update>
 
     <update id="clearCredentials">
-        UPDATE video_import_batch SET credentials_ciphertext = NULL, update_time = CURRENT_TIMESTAMP
-        WHERE id = #{id} AND status = 'COMPLETED'
+        UPDATE video_import_batch
+        SET credentials_ciphertext = NULL, credentials_expire_time = NULL, update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
+    </update>
+
+    <update id="clearExpiredCredentials">
+        UPDATE video_import_batch
+        SET credentials_ciphertext = NULL, credentials_expire_time = NULL, update_time = CURRENT_TIMESTAMP
+        WHERE credentials_ciphertext IS NOT NULL AND credentials_expire_time &lt;= #{now}
+    </update>
+
+    <update id="updateCredentials">
+        UPDATE video_import_batch
+        SET credentials_ciphertext = #{ciphertext}, credentials_expire_time = #{expireTime},
+            update_time = CURRENT_TIMESTAMP
+        WHERE id = #{id}
     </update>
 
     <update id="refreshRunningSummaries">

@@ -76,7 +76,7 @@
             <div class="credential-panel-head">
               <div>
                 <strong>B 站访问凭证（Cookie 字段）</strong>
-                <p>仅随本次请求内存转发给后端抓取 AI 字幕，绝不保存到浏览器本地存储。</p>
+                <p>凭证不写入浏览器存储；后台加密暂存 30 分钟，批次成功后立即清除。到期后重试需重新填写凭证。</p>
               </div>
               <el-button size="small" text @click="clearCredentials">清空凭证</el-button>
             </div>

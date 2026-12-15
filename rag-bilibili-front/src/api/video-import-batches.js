@@ -18,9 +18,9 @@ export const videoImportBatchesApi = {
       ? devServer.getVideoImportBatch(id)
       : http.get(`/video-import-batches/${id}`);
   },
-  retryFailed(id) {
+  retryFailed(id, credentials) {
     return isDeveloperModeEnabled()
-      ? devServer.retryFailedVideoImports(id)
-      : http.post(`/video-import-batches/${id}/retry-failed`);
+      ? devServer.retryFailedVideoImports(id, credentials)
+      : http.post(`/video-import-batches/${id}/retry-failed`, credentials);
   },
 };

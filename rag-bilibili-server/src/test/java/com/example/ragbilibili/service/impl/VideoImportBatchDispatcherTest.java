@@ -20,6 +20,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -89,7 +90,32 @@ class VideoImportBatchDispatcherTest {
         dispatcher.recoverAndDispatch();
 
         verify(txService).recoverInterruptedItems();
+        verify(txService).clearExpiredCredentials();
         verify(batchImportExecutor, org.mockito.Mockito.times(2)).execute(any(Runnable.class));
+    }
+
+    @Test
+    void expiredItemFailsWithoutDecryptingOrImporting() {
+        when(txService.claimNext()).thenReturn(item(), null, null);
+        VideoImportBatch expired = batch();
+        expired.setCredentialsExpireTime(LocalDateTime.now().minusMinutes(1));
+        when(txService.loadBatch(10L)).thenReturn(expired);
+
+        dispatcher.dispatch();
+        ArgumentCaptor<Runnable> workers = ArgumentCaptor.forClass(Runnable.class);
+        verify(batchImportExecutor, org.mockito.Mockito.times(2)).execute(workers.capture());
+        workers.getAllValues().forEach(Runnable::run);
+
+        verify(credentialCipher, never()).decrypt(any());
+        verify(videoService, never()).importBatchVideo(any(), any(), any());
+        verify(txService).markFailed(101L, ErrorCode.VIDEO_IMPORT_CREDENTIAL_EXPIRED.getMessage(), 10L);
+    }
+
+    @Test
+    void periodicallyClearsExpiredCredentials() {
+        dispatcher.expireCredentials();
+
+        verify(txService).clearExpiredCredentials();
     }
 
     @Test
@@ -161,6 +187,7 @@ class VideoImportBatchDispatcherTest {
         VideoImportBatch batch = new VideoImportBatch();
         batch.setId(10L);
         batch.setCredentialsCiphertext("ciphertext");
+        batch.setCredentialsExpireTime(LocalDateTime.now().plusMinutes(30));
         return batch;
     }
 }

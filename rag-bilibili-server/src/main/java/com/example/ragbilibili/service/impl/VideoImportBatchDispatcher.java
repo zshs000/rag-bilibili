@@ -19,6 +19,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -71,6 +72,7 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
 
     @EventListener(ApplicationReadyEvent.class)
     public void recoverAndDispatch() {
+        txService.clearExpiredCredentials();
         txService.recoverInterruptedItems();
         recoveryComplete = true;
         dispatch();
@@ -81,6 +83,11 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
         if (recoveryComplete && txService.hasQueuedItems()) {
             dispatch();
         }
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    public void expireCredentials() {
+        txService.clearExpiredCredentials();
     }
 
     private void drain(AtomicInteger remainingWorkers) {
@@ -106,8 +113,11 @@ public class VideoImportBatchDispatcher implements VideoImportBatchScheduler {
                 return;
             }
             VideoImportBatch batch = txService.loadBatch(item.getBatchId());
-            if (batch == null || batch.getCredentialsCiphertext() == null) {
-                throw new IllegalStateException("batch credentials unavailable");
+            if (batch == null) {
+                throw new BusinessException(ErrorCode.VIDEO_IMPORT_BATCH_NOT_FOUND);
+            }
+            if (!batch.hasUsableCredentials(LocalDateTime.now())) {
+                throw new BusinessException(ErrorCode.VIDEO_IMPORT_CREDENTIAL_EXPIRED);
             }
             BatchImportCredentials credentials = credentialCipher.decrypt(batch.getCredentialsCiphertext());
             ImportVideoRequest request = new ImportVideoRequest();

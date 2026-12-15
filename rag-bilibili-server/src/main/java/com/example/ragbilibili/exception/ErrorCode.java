@@ -29,6 +29,7 @@ public enum ErrorCode {
     BILIBILI_SOURCE_REQUEST_FAILED(2009, "B站来源请求失败"),
     BILIBILI_CREDENTIAL_INVALID(2010, "B站登录凭证无效"),
     BILIBILI_RISK_CONTROLLED(2011, "B站请求被风控限制，请稍后重试或使用登录模式"),
+    VIDEO_IMPORT_CREDENTIAL_EXPIRED(2012, "导入凭证已过期，请重新填写 B站凭证后重试"),
 
     // 会话相关
     SESSION_NOT_FOUND(3001, "会话不存在"),

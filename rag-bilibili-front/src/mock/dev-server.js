@@ -184,6 +184,7 @@ function refreshMockBatch(batch) {
   } else {
     batch.status = batch.failedCount ? "PARTIAL_FAILED" : "COMPLETED";
     batch.finishTime = nowString();
+    if (batch.status === "COMPLETED") batch.credentialsExpireAt = null;
   }
   return batch;
 }
@@ -219,8 +220,13 @@ function advanceMockBatch(db, batch) {
   return refreshMockBatch(batch);
 }
 
+function batchResponse(batch) {
+  const { credentialsExpireAt, ...response } = batch;
+  return JSON.parse(JSON.stringify(response));
+}
+
 function batchSummary(batch) {
-  return { ...batch, items: [] };
+  return { ...batchResponse(batch), items: [] };
 }
 
 function batchItemId(batchId, index) {
@@ -330,6 +336,7 @@ export const devServer = {
     const batch = {
       id: batchId,
       status: "RUNNING",
+      credentialsExpireAt: Date.now() + 30 * 60 * 1000,
       createTime,
       updateTime: createTime,
       finishTime: null,
@@ -354,9 +361,10 @@ export const devServer = {
       }),
     };
     refreshMockBatch(batch);
+    if (!batch.queuedCount && !batch.runningCount) batch.credentialsExpireAt = null;
     db.importBatches.unshift(batch);
     writeDatabase(db);
-    return JSON.parse(JSON.stringify(batch));
+    return batchResponse(batch);
   },
 
   async listVideoImportBatches() {
@@ -372,14 +380,23 @@ export const devServer = {
     if (!batch) throw createError(2006, "导入批次不存在。");
     if (batch.status === "RUNNING") advanceMockBatch(db, batch);
     writeDatabase(db);
-    return JSON.parse(JSON.stringify(batch));
+    return batchResponse(batch);
   },
 
-  async retryFailedVideoImports(id) {
+  async retryFailedVideoImports(id, credentials) {
     await delay();
     const db = readDatabase();
     const batch = db.importBatches.find((candidate) => candidate.id === Number(id));
     if (!batch) throw createError(2006, "导入批次不存在。");
+    if (!batch.failedCount) return batchResponse(batch);
+    if (credentials) {
+      if (![credentials.sessdata, credentials.biliJct, credentials.buvid3].every((value) => typeof value === "string" && value.trim())) {
+        throw createError(ERROR_CODES.PARAM_ERROR, "请完整填写 3 个凭证字段后重试。");
+      }
+      batch.credentialsExpireAt = Date.now() + 30 * 60 * 1000;
+    } else if (!(batch.credentialsExpireAt > Date.now())) {
+      throw createError(2012, "导入凭证已过期，请重新填写 B站凭证后重试");
+    }
     batch.items.filter((item) => item.status === "FAILED").forEach((item) => {
       item.status = "QUEUED";
       item.failReason = null;
@@ -389,7 +406,7 @@ export const devServer = {
     });
     refreshMockBatch(batch);
     writeDatabase(db);
-    return JSON.parse(JSON.stringify(batch));
+    return batchResponse(batch);
   },
 
   async listVideos() {

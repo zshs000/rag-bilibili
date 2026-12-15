@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,5 +64,37 @@ class VideoImportMapperContractTest {
         assertThat(sql.getSql().replaceAll("\\s+", " ")).contains("import_time = ?");
         assertThat(sql.getParameterMappings()).extracting(ParameterMapping::getProperty)
                 .contains("importTime");
+    }
+
+    @Test
+    void credentialCleanupAppliesToEveryStatusAndRetryLocksBatch() throws IOException {
+        Configuration configuration = new Configuration();
+        String resource = "mapper/VideoImportBatchMapper.xml";
+        try (var stream = Resources.getResourceAsStream(resource)) {
+            new XMLMapperBuilder(stream, configuration, resource, configuration.getSqlFragments()).parse();
+        }
+        String prefix = VideoImportBatchMapper.class.getName() + ".";
+        String clear = configuration.getMappedStatement(prefix + "clearCredentials")
+                .getBoundSql(Map.of("id", 10L)).getSql().replaceAll("\\s+", " ");
+        assertThat(clear).contains("credentials_ciphertext = NULL", "credentials_expire_time = NULL", "WHERE id = ?")
+                .doesNotContain("status");
+        String expired = configuration.getMappedStatement(prefix + "clearExpiredCredentials")
+                .getBoundSql(Map.of("now", LocalDateTime.now())).getSql().replaceAll("\\s+", " ");
+        assertThat(expired).contains("credentials_expire_time <= ?").doesNotContain("status");
+        String locked = configuration.getMappedStatement(prefix + "selectByIdForUpdate")
+                .getBoundSql(Map.of("id", 10L)).getSql().replaceAll("\\s+", " ");
+        assertThat(locked).contains("WHERE id = ? FOR UPDATE");
+    }
+
+    @Test
+    void credentialMigrationExpiresOldDataUsingOriginalCreationTime() throws IOException {
+        String sql = Files.readString(Path.of(
+                "src/main/resources/db/migration/V8__expire_batch_import_credentials.sql"));
+
+        assertThat(sql).contains("ADD COLUMN `credentials_expire_time` DATETIME",
+                "ADD KEY `idx_batch_credentials_expire` (`credentials_expire_time`)",
+                "DATE_ADD(`create_time`, INTERVAL 30 MINUTE)",
+                "WHERE `credentials_expire_time` <= CURRENT_TIMESTAMP",
+                "`credentials_ciphertext` = NULL");
     }
 }

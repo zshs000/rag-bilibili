@@ -16,7 +16,12 @@ public class VideoImportBatch {
     private Integer skippedCount;
     private Integer failedCount;
     private String credentialsCiphertext;
+    private LocalDateTime credentialsExpireTime;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
     private LocalDateTime finishTime;
+
+    public boolean hasUsableCredentials(LocalDateTime now) {
+        return credentialsCiphertext != null && credentialsExpireTime.isAfter(now);
+    }
 }

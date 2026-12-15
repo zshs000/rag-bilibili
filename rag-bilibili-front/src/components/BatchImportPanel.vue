@@ -24,9 +24,10 @@
 
         <div class="batch-cred-box rb-subcard">
           <div class="batch-cred-head">
-            <span>B 站访问凭证（仅本批任务透传，不落盘）</span>
+            <span>B 站访问凭证</span>
             <el-button size="small" text @click="clearCredentials">清空</el-button>
           </div>
+          <p class="card-caption">凭证不写入浏览器存储；后台加密暂存 30 分钟，批次成功后立即清除。到期重试请重新填写下方三项凭证。</p>
           <div class="batch-cred-grid">
             <el-form-item label="SESSDATA">
               <el-input v-model.trim="form.sessdata" type="password" show-password />
@@ -238,13 +239,22 @@ async function refreshSelected(batchId = selectedBatch.value?.id, generation = p
 }
 
 async function retryFailed() {
+  inlineError.value = "";
+  const values = [form.sessdata, form.biliJct, form.buvid3];
+  if (values.some(Boolean) && !values.every(Boolean)) {
+    inlineError.value = "请完整填写 3 个凭证字段后重试。";
+    return;
+  }
+  const credentials = values.every(Boolean)
+    ? { sessdata: form.sessdata, biliJct: form.biliJct, buvid3: form.buvid3 }
+    : undefined;
   retrying.value = true;
   try {
-    selectedBatch.value = await videoImportBatchesApi.retryFailed(selectedBatch.value.id);
+    selectedBatch.value = await videoImportBatchesApi.retryFailed(selectedBatch.value.id, credentials);
     ElMessage.success("失败项已重新排队");
     startPolling();
   } catch (error) {
-    notifyError(error);
+    inlineError.value = notifyError(error).message;
   } finally {
     retrying.value = false;
   }
