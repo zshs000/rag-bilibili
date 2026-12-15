@@ -75,6 +75,7 @@ application-dev.properties
 **/*_javap.txt
 
 # Subtitle eval / probe outputs
+subtitle-probe/probe-debug-*.png
 subtitle-cleaning-eval-lab/outputs/
 subtitle-cleaning-eval-lab/report.txt
 subtitle-cleaning-eval-lab/*.html
