@@ -212,6 +212,45 @@ class VideoServiceImplTest {
     }
 
     @Test
+    void importVideoShouldKeepEachPartTitleInIndexedAndStoredText() {
+        BilibiliSubtitleTrack firstTrack = subtitleTrack(1L, "zh-CN", "第一P字幕");
+        BilibiliSubtitleTrack secondTrack = subtitleTrack(2L, "zh-CN", "第二P字幕");
+        BilibiliSubtitlePage firstPage = new BilibiliSubtitlePage(123L, 1, "开场", List.of(firstTrack));
+        BilibiliSubtitlePage secondPage = new BilibiliSubtitlePage(456L, 2, "正文", List.of(secondTrack));
+        BilibiliVideoSubtitles subtitles = new BilibiliVideoSubtitles(
+                "BV1KMwgeKECx", "测试标题", "测试描述", List.of(firstPage, secondPage));
+        ReflectionTestUtils.setField(videoService, "subtitleCueChunker",
+                new SubtitleCueChunker(new SubtitleChunkingProperties()));
+        when(subtitleCleaningTransformer.cleanCues(firstTrack.cues())).thenReturn(firstTrack.cues());
+        when(subtitleCleaningTransformer.cleanCues(secondTrack.cues())).thenReturn(secondTrack.cues());
+        stubSuccessfulImportFlow();
+
+        try (MockedConstruction<BilibiliDocumentReader> ignored = mockConstruction(
+                BilibiliDocumentReader.class,
+                (mock, context) -> when(mock.readSubtitles()).thenReturn(List.of(subtitles)))) {
+            videoService.importVideo(buildRequest(), 1L);
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<Document>> documents = ArgumentCaptor.forClass(List.class);
+            verify(dashVectorStore).add(documents.capture());
+            ArgumentCaptor<PreparedVideoImportData> prepared = ArgumentCaptor.forClass(PreparedVideoImportData.class);
+            verify(videoImportTxService).createImportingVideo(prepared.capture(), eq(1L));
+            List<Document> indexed = documents.getValue();
+            List<PreparedVideoImportData.PreparedChunkPayload> payloads = prepared.getValue().getChunkPayloads();
+            assertEquals(2, indexed.size());
+            assertEquals(2, payloads.size());
+            assertEquals("分P标题：开场\n第一P字幕", indexed.get(0).getText());
+            assertEquals("分P标题：正文\n第二P字幕", indexed.get(1).getText());
+            for (int index = 0; index < indexed.size(); index++) {
+                assertEquals(indexed.get(index).getText(), payloads.get(index).getChunkText());
+                assertEquals(subtitles.pages().get(index).cid(), indexed.get(index).getMetadata().get("cid"));
+                assertEquals(index + 1, indexed.get(index).getMetadata().get("pageNumber"));
+                assertEquals(index + 1, payloads.get(index).getPageNumber());
+            }
+        }
+    }
+
+    @Test
     void importVideoShouldUseAvailableTrackAfterEmptyFirstTrackWithoutProbing() {
         BilibiliSubtitleTrack empty = new BilibiliSubtitleTrack(1L, "zh-CN", "中文", false, List.of());
         BilibiliSubtitleTrack available = subtitleTrack(2L, "ai-zh", "后轨自动字幕内容");
@@ -288,7 +327,7 @@ class VideoServiceImplTest {
 
         BilibiliVideoSubtitles subtitles = subtitles();
         when(subtitleCleaningTransformer.cleanCues(cues(subtitles))).thenReturn(List.of());
-        when(subtitleCueChunker.split(page(subtitles), track(subtitles), List.of())).thenReturn(List.of());
+        when(subtitleCueChunker.split(page(subtitles), track(subtitles), List.of(), false)).thenReturn(List.of());
 
         try (MockedConstruction<BilibiliDocumentReader> ignored = mockConstruction(
                 BilibiliDocumentReader.class,
@@ -573,7 +612,7 @@ class VideoServiceImplTest {
     private void stubChunking(BilibiliVideoSubtitles subtitles) {
         List<BilibiliSubtitleCue> cues = cues(subtitles);
         when(subtitleCleaningTransformer.cleanCues(cues)).thenReturn(cues);
-        when(subtitleCueChunker.split(page(subtitles), track(subtitles), cues)).thenReturn(List.of(
+        when(subtitleCueChunker.split(page(subtitles), track(subtitles), cues, false)).thenReturn(List.of(
                 new TimestampedSubtitleChunk(123L, 1, "ai-zh", 1250L, 3500L, "切分片段")
         ));
     }

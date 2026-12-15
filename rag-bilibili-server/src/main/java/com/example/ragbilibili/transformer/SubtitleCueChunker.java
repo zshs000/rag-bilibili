@@ -4,6 +4,8 @@ import com.alibaba.cloud.ai.reader.bilibili.BilibiliSubtitleCue;
 import com.alibaba.cloud.ai.reader.bilibili.BilibiliSubtitlePage;
 import com.alibaba.cloud.ai.reader.bilibili.BilibiliSubtitleTrack;
 import com.example.ragbilibili.config.SubtitleChunkingProperties;
+import com.example.ragbilibili.exception.BusinessException;
+import com.example.ragbilibili.exception.ErrorCode;
 import org.springframework.ai.tokenizer.JTokkitTokenCountEstimator;
 import org.springframework.ai.tokenizer.TokenCountEstimator;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +33,8 @@ public class SubtitleCueChunker {
 
     public List<TimestampedSubtitleChunk> split(BilibiliSubtitlePage page,
                                                 BilibiliSubtitleTrack track,
-                                                List<BilibiliSubtitleCue> cues) {
+                                                List<BilibiliSubtitleCue> cues,
+                                                boolean includePart) {
         if (cues.isEmpty()) {
             return List.of();
         }
@@ -40,10 +43,21 @@ public class SubtitleCueChunker {
         int minTokens = requirePositive(properties.getMinTokens(), "minTokens");
         int maxTokens = requirePositive(properties.getMaxTokens(), "maxTokens");
         int overlapCues = Math.max(0, properties.getOverlapCues());
-        int totalTokens = estimate(cues, 0, cues.size());
-        int minimumChunkCount = divideRoundingUp(totalTokens, maxTokens);
-        int maximumChunkCount = Math.max(1, totalTokens / minTokens);
-        int idealChunkCount = Math.max(1, Math.round((float) totalTokens / targetTokens));
+        String partPrefix = includePart && !page.part().isBlank()
+                ? "分P标题：" + page.part().strip() + "\n" : "";
+        int partTokens = tokenCountEstimator.estimate(partPrefix);
+        if (partTokens >= maxTokens) {
+            throw new BusinessException(ErrorCode.VIDEO_IMPORT_FAILED.getCode(),
+                    "第 " + page.page() + " P 标题需要 " + partTokens + " tokens，字幕切片上限为 "
+                            + maxTokens + " tokens，未留出正文空间。");
+        }
+        int maxBodyTokens = maxTokens - partTokens;
+        int minBodyTokens = Math.max(1, minTokens - partTokens);
+        int targetBodyTokens = Math.max(1, targetTokens - partTokens);
+        int totalTokens = estimate(cues, 0, cues.size(), "");
+        int minimumChunkCount = divideRoundingUp(totalTokens, maxBodyTokens);
+        int maximumChunkCount = Math.max(1, totalTokens / minBodyTokens);
+        int idealChunkCount = Math.max(1, Math.round((float) totalTokens / targetBodyTokens));
         int chunkCount = Math.max(minimumChunkCount, Math.min(idealChunkCount, maximumChunkCount));
 
         int[] cueTokenPrefix = new int[cues.size() + 1];
@@ -52,14 +66,14 @@ public class SubtitleCueChunker {
                     + tokenCountEstimator.estimate(cues.get(index).content());
         }
         int newlineTokens = tokenCountEstimator.estimate("\n");
-        List<Integer> boundaries = partition(cues, cueTokenPrefix, newlineTokens, chunkCount);
-        while (exceedsMaxTokens(cues, boundaries, maxTokens) && chunkCount < cues.size()) {
-            boundaries = partition(cues, cueTokenPrefix, newlineTokens, ++chunkCount);
+        List<Integer> boundaries = partition(cues, cueTokenPrefix, newlineTokens, chunkCount, maxBodyTokens);
+        while (exceedsMaxTokens(cues, boundaries, maxTokens, partPrefix) && chunkCount < cues.size()) {
+            boundaries = partition(cues, cueTokenPrefix, newlineTokens, ++chunkCount, maxBodyTokens);
         }
         List<TimestampedSubtitleChunk> chunks = new ArrayList<>(boundaries.size());
         int uniqueStart = 0;
         for (int uniqueEnd : boundaries) {
-            int chunkStart = overlapStart(cues, uniqueStart, uniqueEnd, overlapCues, maxTokens);
+            int chunkStart = overlapStart(cues, uniqueStart, uniqueEnd, overlapCues, maxTokens, partPrefix);
             List<BilibiliSubtitleCue> chunkCues = cues.subList(chunkStart, uniqueEnd);
             chunks.add(new TimestampedSubtitleChunk(
                     page.cid(),
@@ -67,7 +81,7 @@ public class SubtitleCueChunker {
                     track.language(),
                     toMilliseconds(chunkCues.get(0).from()),
                     toMilliseconds(chunkCues.get(chunkCues.size() - 1).to()),
-                    joinContent(chunkCues)
+                    partPrefix + joinContent(chunkCues)
             ));
             uniqueStart = uniqueEnd;
         }
@@ -77,7 +91,8 @@ public class SubtitleCueChunker {
     private List<Integer> partition(List<BilibiliSubtitleCue> cues,
                                     int[] cueTokenPrefix,
                                     int newlineTokens,
-                                    int requestedChunkCount) {
+                                    int requestedChunkCount,
+                                    int maxBodyTokens) {
         int chunkCount = Math.min(requestedChunkCount, cues.size());
         List<Integer> boundaries = new ArrayList<>(chunkCount);
         int start = 0;
@@ -92,7 +107,7 @@ public class SubtitleCueChunker {
 
             for (int end = start + 1; end <= lastAllowedEnd; end++) {
                 int tokens = estimateRange(cueTokenPrefix, newlineTokens, start, end);
-                if (tokens > properties.getMaxTokens() && end > start + 1) {
+                if (tokens > maxBodyTokens && end > start + 1) {
                     break;
                 }
                 int distance = Math.abs(tokens - desiredTokens);
@@ -117,11 +132,12 @@ public class SubtitleCueChunker {
                              int uniqueStart,
                              int uniqueEnd,
                              int overlapCues,
-                             int maxTokens) {
+                             int maxTokens,
+                             String partPrefix) {
         int chunkStart = uniqueStart;
         for (int count = 0; count < overlapCues && chunkStart > 0; count++) {
             int candidate = chunkStart - 1;
-            if (estimate(cues, candidate, uniqueEnd) > maxTokens) {
+            if (estimate(cues, candidate, uniqueEnd, partPrefix) > maxTokens) {
                 break;
             }
             chunkStart = candidate;
@@ -129,10 +145,13 @@ public class SubtitleCueChunker {
         return chunkStart;
     }
 
-    private boolean exceedsMaxTokens(List<BilibiliSubtitleCue> cues, List<Integer> boundaries, int maxTokens) {
+    private boolean exceedsMaxTokens(List<BilibiliSubtitleCue> cues,
+                                     List<Integer> boundaries,
+                                     int maxTokens,
+                                     String partPrefix) {
         int start = 0;
         for (int end : boundaries) {
-            if (estimate(cues, start, end) > maxTokens && end > start + 1) {
+            if (estimate(cues, start, end, partPrefix) > maxTokens && end > start + 1) {
                 return true;
             }
             start = end;
@@ -140,8 +159,8 @@ public class SubtitleCueChunker {
         return false;
     }
 
-    private int estimate(List<BilibiliSubtitleCue> cues, int start, int end) {
-        return tokenCountEstimator.estimate(joinContent(cues.subList(start, end)));
+    private int estimate(List<BilibiliSubtitleCue> cues, int start, int end, String partPrefix) {
+        return tokenCountEstimator.estimate(partPrefix + joinContent(cues.subList(start, end)));
     }
 
     private String joinContent(List<BilibiliSubtitleCue> cues) {

@@ -266,12 +266,14 @@ public class VideoServiceImpl implements VideoService {
 
     private List<TimestampedSubtitleChunk> buildTimestampedChunks(BilibiliVideoSubtitles subtitles) {
         List<TimestampedSubtitleChunk> chunks = new ArrayList<>();
+        boolean includePart = subtitles.pages().size() > 1;
         for (BilibiliSubtitlePage page : subtitles.pages()) {
             BilibiliSubtitleTrack track = selectSubtitleTrack(page);
             if (track == null) {
                 continue;
             }
-            chunks.addAll(subtitleCueChunker.split(page, track, subtitleCleaningTransformer.cleanCues(track.cues())));
+            chunks.addAll(subtitleCueChunker.split(page, track,
+                    subtitleCleaningTransformer.cleanCues(track.cues()), includePart));
         }
         return chunks;
     }
